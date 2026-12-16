@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>ASHEN VIGIL — Architecture Dev Harness</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #05080a; overflow: hidden; width: 100%; height: 100%; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; left: 10px; top: 8px; color: #d9c9a0; font: 11px/1.4 Menlo, monospace; text-shadow: 0 1px 3px #000; pointer-events: none; white-space: pre; opacity: 0.85; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="hud"></div>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { WORLD, LAYERS } from '/src/config.js';
+import { getMaterials } from '/src/world/stone.js';
+
+const params = new URLSearchParams(location.search);
+const TEST = params.get('test') || '';
+const W = 1600, H = 900;
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setSize(W, H, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.04;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.info.autoReset = false;
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x14262d, 0.0062);
+const camera = new THREE.PerspectiveCamera(58, W / H, 0.1, 1400);
+camera.layers.enable(1);
+camera.position.set(0, 2.8, 43);
+
+// ── Sky dome ────────────────────────────────────────────────────────────────
+const eclipseDir = new THREE.Vector3(-0.34, 0.30, -0.89).normalize();
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { uTime: { value: 0 } },
+  vertexShader: /* glsl */`
+    varying vec3 vDir;
+    void main() {
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vDir = wp.xyz - cameraPosition;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }`,
+  fragmentShader: /* glsl */`
+    precision highp float;
+    varying vec3 vDir;
+    uniform float uTime;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+      float a=hash(i), b=hash(i+vec2(1,0)), c=hash(i+vec2(0,1)), d=hash(i+vec2(1,1));
+      return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }
+    float fbm(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<4;i++){ v+=a*noise(p); p*=2.03; a*=0.5; } return v; }
+    void main() {
+      vec3 d = normalize(vDir);
+      float y = d.y;
+      vec3 zen = vec3(0.006, 0.016, 0.034);
+      vec3 mid = vec3(0.022, 0.052, 0.078);
+      vec3 hor = vec3(0.085, 0.105, 0.112);
+      vec3 col = mix(hor, mid, smoothstep(0.0, 0.26, y));
+      col = mix(col, zen, smoothstep(0.2, 0.8, y));
+      vec3 eDir = normalize(vec3(-0.34, 0.30, -0.89));
+      float ed = max(dot(d, eDir), 0.0);
+      float eAz = max(dot(normalize(vec3(d.x, 0.001, d.z)), normalize(vec3(eDir.x, 0.001, eDir.z))), 0.0);
+      // storm clouds: planar projection near horizon
+      vec2 cp = d.xz / (abs(d.y) + 0.35);
+      float cl = fbm(cp * 1.5 + vec2(uTime * 0.004, 0.0));
+      float cl2 = fbm(cp * 3.7 - vec2(uTime * 0.006, 0.2));
+      float clouds = smoothstep(0.42, 0.78, cl * 0.72 + cl2 * 0.38) * smoothstep(0.02, 0.22, y) * (1.0 - smoothstep(0.55, 0.95, y));
+      vec3 cloudCol = mix(vec3(0.014, 0.026, 0.036), vec3(0.16, 0.11, 0.08), pow(ed, 3.0) * 0.8);
+      cloudCol += vec3(1.0, 0.55, 0.26) * pow(ed, 10.0) * 0.34;
+      col = mix(col, cloudCol, clouds * 0.8);
+      // warm eclipse glow
+      float glow = pow(ed, 8.0) * 0.10 + pow(ed, 40.0) * 0.30 + pow(ed, 280.0) * 1.4;
+      col += vec3(1.0, 0.56, 0.24) * glow;
+      // horizon ember band
+      float band = exp(-abs(y - 0.015) * 8.5);
+      col += vec3(0.95, 0.46, 0.19) * band * (0.035 + 0.2 * pow(eAz, 2.0));
+      // eclipse disc + corona
+      float ang = acos(clamp(dot(d, eDir), -1.0, 1.0));
+      float corona = exp(-max(ang - 0.060, 0.0) * 22.0) * 1.2;
+      col += vec3(1.0, 0.67, 0.34) * corona * 0.42;
+      float disc = smoothstep(0.068, 0.060, ang);
+      col = mix(col, vec3(0.012, 0.009, 0.008), disc);
+      // low haze
+      col += vec3(0.03, 0.04, 0.04) * exp(-abs(y) * 16.0) * 0.4;
+      gl_FragColor = vec4(max(col, 0.0), 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(650, 40, 24), skyMat);
+sky.frustumCulled = false;
+sky.renderOrder = -100;
+sky.layers.set(0);
+scene.add(sky);
+
+// ── Environment map from procedural equirect ───────────────────────────────
+function buildEnvironment() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, '#0a1620'); g.addColorStop(0.34, '#162a33'); g.addColorStop(0.5, '#33444a'); g.addColorStop(0.56, '#20282a'); g.addColorStop(1, '#0a0d0e');
+  x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
+  // warm eclipse glow near azimuth u≈0.19
+  const eg = x.createRadialGradient(190, 212, 0, 190, 212, 240);
+  eg.addColorStop(0, 'rgba(255,176,96,0.65)'); eg.addColorStop(0.25, 'rgba(255,140,70,0.32)'); eg.addColorStop(1, 'rgba(255,120,50,0)');
+  x.fillStyle = eg; x.fillRect(0, 0, 1024, 512);
+  // cool fill patch opposite
+  const cg = x.createRadialGradient(730, 200, 0, 730, 200, 260);
+  cg.addColorStop(0, 'rgba(120,160,200,0.6)'); cg.addColorStop(1, 'rgba(80,110,150,0)');
+  x.fillStyle = cg; x.fillRect(0, 0, 1024, 512);
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const env = pmrem.fromEquirectangular(tex).texture;
+  tex.dispose(); pmrem.dispose();
+  return env;
+}
+scene.environment = buildEnvironment();
+scene.environmentIntensity = 0.95;
+
+// ── Lights ──────────────────────────────────────────────────────────────────
+const hemi = new THREE.HemisphereLight(0x7f9cb4, 0x161c18, 0.4);
+scene.add(hemi);
+const key = new THREE.DirectionalLight(0xffb068, 3.4);
+key.position.set(-74, 74, -218);
+key.target.position.set(0, 8, -22);
+scene.add(key); scene.add(key.target);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -75; key.shadow.camera.right = 75; key.shadow.camera.top = 85; key.shadow.camera.bottom = -15;
+key.shadow.camera.near = 10; key.shadow.camera.far = 420;
+key.shadow.bias = -0.0006; key.shadow.normalBias = 0.35;
+key.shadow.camera.updateProjectionMatrix();
+
+const fill = new THREE.DirectionalLight(0xa9c2de, 2.3);
+fill.position.set(90, 85, 105);
+fill.target.position.set(0, 10, -22);
+scene.add(fill); scene.add(fill.target);
+fill.castShadow = true;
+fill.shadow.mapSize.set(2048, 2048);
+fill.shadow.camera.left = -52; fill.shadow.camera.right = 52; fill.shadow.camera.top = 56; fill.shadow.camera.bottom = -18;
+fill.shadow.camera.near = 10; fill.shadow.camera.far = 330;
+fill.shadow.bias = -0.0006; fill.shadow.normalBias = 0.3;
+fill.shadow.camera.updateProjectionMatrix();
+
+// ── Water (dev planar reflection; the real water module is nature-owned) ────
+const water = (() => {
+  const rtW = 1024, rtH = 576;
+  const rt = new THREE.WebGLRenderTarget(rtW, rtH, { type: THREE.HalfFloatType, samples: 0 });
+  const vcam = new THREE.PerspectiveCamera();
+  const texMatrix = new THREE.Matrix4();
+  const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      tReflect: { value: rt.texture },
+      uTexMatrix: { value: texMatrix },
+      uTime: { value: 0 },
+      uFogColor: { value: scene.fog.color },
+      uFogDensity: { value: scene.fog.density },
+      uSunDir: { value: new THREE.Vector3(-0.34, 0.30, -0.89).normalize() },
+    },
+    vertexShader: /* glsl */`
+      uniform mat4 uTexMatrix;
+      varying vec4 vRefl;
+      varying vec3 vWorld;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorld = wp.xyz;
+        vRefl = uTexMatrix * wp;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: /* glsl */`
+      precision highp float;
+      uniform sampler2D tReflect;
+      uniform float uTime, uFogDensity;
+      uniform vec3 uFogColor, uSunDir;
+      varying vec4 vRefl;
+      varying vec3 vWorld;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+        float a=hash(i), b=hash(i+vec2(1,0)), c=hash(i+vec2(0,1)), d=hash(i+vec2(1,1));
+        return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }
+      vec2 waveGrad(vec2 p, float t) {
+        vec2 g = vec2(0.0);
+        vec2 d1 = normalize(vec2(0.8, 0.6)); float ph1 = dot(p, d1) * 1.35 + t * 0.85;
+        g += d1 * cos(ph1) * 0.016;
+        vec2 d2 = normalize(vec2(-0.5, 0.86)); float ph2 = dot(p, d2) * 2.6 + t * 1.15;
+        g += d2 * cos(ph2) * 0.011;
+        vec2 d3 = normalize(vec2(0.25, -0.97)); float ph3 = dot(p, d3) * 5.1 + t * 1.7;
+        g += d3 * cos(ph3) * 0.005;
+        // fine chop noise
+        float e = 0.12;
+        float n0 = noise(p * 3.2 + vec2(t * 0.22, t * 0.15));
+        float nx = noise((p + vec2(e, 0.0)) * 3.2 + vec2(t * 0.22, t * 0.15));
+        float nz = noise((p + vec2(0.0, e)) * 3.2 + vec2(t * 0.22, t * 0.15));
+        g += vec2(nx - n0, nz - n0) * 0.42;
+        return g;
+      }
+      void main() {
+        vec3 V = normalize(cameraPosition - vWorld);
+        vec2 g = waveGrad(vWorld.xz, uTime);
+        vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
+        float fres = pow(1.0 - max(dot(N, V), 0.0), 5.0);
+        fres = mix(0.055, 0.94, fres);
+        vec2 uv = vRefl.xy / vRefl.w;
+        uv += g * 0.022;
+        vec3 refl = texture2D(tReflect, clamp(uv, vec2(0.002), vec2(0.998))).rgb;
+        vec3 body = vec3(0.006, 0.020, 0.024) * (0.7 + 0.3 * N.y);
+        // eclipse glitter
+        vec3 R = reflect(-V, N);
+        float spec = pow(max(dot(R, normalize(uSunDir)), 0.0), 240.0) * 2.6 + pow(max(dot(R, normalize(uSunDir)), 0.0), 28.0) * 0.12;
+        vec3 col = mix(body, refl, fres) + vec3(1.0, 0.62, 0.32) * spec;
+        float dist = length(cameraPosition - vWorld);
+        float fogF = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+        col = mix(col, uFogColor, fogF * 0.85);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(110, 96), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(0, 0, 24);
+  mesh.receiveShadow = false;
+  scene.add(mesh);
+
+  const v = new THREE.Vector3(), t = new THREE.Vector3(), rot = new THREE.Matrix4();
+  const look = new THREE.Vector3(), up = new THREE.Vector3(), nrm = new THREE.Vector3(0, 1, 0);
+  const clipPlane = new THREE.Plane(), q = new THREE.Vector4(), cp = new THREE.Vector4();
+  function update(cam, time) {
+    mat.uniforms.uTime.value = time;
+    mat.uniforms.uFogColor.value.copy(scene.fog.color);
+    mat.uniforms.uFogDensity.value = scene.fog.density;
+    mesh.visible = false;
+    cam.updateMatrixWorld();
+    // mirror camera across y=0 (plane point 0,0,0, normal 0,1,0)
+    const cpos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+    rot.extractRotation(cam.matrixWorld);
+    look.set(0, 0, -1).applyMatrix4(rot).add(cpos);
+    up.set(0, 1, 0).applyMatrix4(rot);
+    v.copy(cpos); v.y = -v.y;
+    const tgt = look.clone(); tgt.y = -tgt.y;
+    const upv = up.clone(); upv.y = -upv.y;
+    vcam.position.copy(v);
+    vcam.up.copy(upv);
+    vcam.lookAt(tgt);
+    vcam.near = cam.near; vcam.far = cam.far;
+    vcam.updateMatrixWorld();
+    vcam.projectionMatrix.copy(cam.projectionMatrix);
+    texMatrix.copy(bias).multiply(vcam.projectionMatrix).multiply(vcam.matrixWorldInverse);
+    // oblique near plane clipping at y=0
+    clipPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0));
+    clipPlane.applyMatrix4(vcam.matrixWorldInverse);
+    cp.set(clipPlane.normal.x, clipPlane.normal.y, clipPlane.normal.z, clipPlane.constant);
+    const pm = vcam.projectionMatrix;
+    q.x = (Math.sign(cp.x) + pm.elements[8]) / pm.elements[0];
+    q.y = (Math.sign(cp.y) + pm.elements[9]) / pm.elements[5];
+    q.z = -1.0;
+    q.w = (1.0 + pm.elements[10]) / pm.elements[14];
+    cp.multiplyScalar(2.0 / cp.dot(q));
+    pm.elements[2] = cp.x; pm.elements[6] = cp.y; pm.elements[10] = cp.z + 1.0 - 0.003; pm.elements[14] = cp.w;
+    const prevRT = renderer.getRenderTarget();
+    const prevShadow = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    vcam.layers.set(0);
+    renderer.setRenderTarget(rt);
+    renderer.clear();
+    renderer.render(scene, vcam);
+    renderer.setRenderTarget(prevRT);
+    renderer.shadowMap.autoUpdate = prevShadow;
+    mesh.visible = true;
+  }
+  return { mesh, mat, update };
+})();
+
+// ── Dev stand-ins: riverbed + causeway (real terrain/water owned by nature) ──
+function addStandins() {
+  const M = getMaterials();
+  const bed = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), new THREE.MeshStandardMaterial({ color: 0x141a18, roughness: 1 }));
+  bed.rotation.x = -Math.PI / 2; bed.position.set(0, -0.42, 20);
+  bed.receiveShadow = true; scene.add(bed);
+  // simple causeway slabs
+  const g = new THREE.Group();
+  for (let z = 40; z >= -5.8; z -= 2.1) {
+    const w = 5.4 + (Math.sin(z * 1.7) * 0.15);
+    const geo = new THREE.BoxGeometry(w, 0.55, 2.0);
+    const m = new THREE.Mesh(geo, M.stoneDark);
+    m.position.set(Math.sin(z * 0.7) * 0.12, 0.14 - 0.275, z);
+    m.castShadow = true; m.receiveShadow = true;
+    g.add(m);
+  }
+  scene.add(g);
+}
+
+// ── Post ────────────────────────────────────────────────────────────────────
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), 0.42, 0.58, 0.86);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// ── Views ───────────────────────────────────────────────────────────────────
+const VIEWS = {
+  start:        { pos: [0, 2.8, 43],       look: [0, 11.8, -22],  fov: 58 },
+  hero:         { pos: [-1.2, 4.4, 40.5],  look: [0, 13.5, -22],  fov: 60 },
+  wide:         { pos: [0, 7.5, 53],       look: [0, 16, -24],    fov: 58 },
+  facade:       { pos: [0, 10, 4.5],       look: [0, 21.5, -22],  fov: 64 },
+  portal:       { pos: [0, 4.6, -7.5],     look: [0, 7.4, -22],   fov: 62 },
+  landing:      { pos: [0, 3.15, -16.6],   look: [0, 8.2, -23],   fov: 68 },
+  nave:         { pos: [0, 4.2, -24.5],    look: [0, 9.2, -70],   fov: 66 },
+  apse:         { pos: [0, 4.4, -55],      look: [0, 8.8, -82],   fov: 60 },
+  vault:        { pos: [0, 4.3, -33],      look: [0, 23.5, -58],  fov: 72 },
+  guardianLeft: { pos: [-4.5, 4.0, 2.0],   look: [-12.6, 8.4, -11.8], fov: 52 },
+  guardianRight:{ pos: [4.5, 4.0, 2.0],    look: [12.6, 8.4, -11.8],  fov: 52 },
+  saint:        { pos: [-7.5, 4.8, 29.5],  look: [-20.2, 8.2, 11.6],  fov: 58 },
+  colossus:     { pos: [8.5, 3.4, 29.5],   look: [20.6, 2.8, 16.8],   fov: 55 },
+  arcade:       { pos: [-11.5, 3.0, 22],   look: [-26.8, 4.6, 10],    fov: 58 },
+  graveyard:    { pos: [11, 3.6, 15],      look: [22, 2.2, 4],        fov: 58 },
+  overview:     { pos: [36, 28, 54],       look: [0, 12, -26],        fov: 54 },
+  east:         { pos: [25, 6.5, 10],      look: [0, 16, -22],        fov: 55 },
+  west:         { pos: [-25, 6.5, 8],      look: [0, 16, -22],        fov: 55 },
+  back:         { pos: [0, 6, 58],         look: [0, 10, -22],        fov: 52 },
+  gate:         { pos: [0, 2.4, 33.5],     look: [0, 5.2, 45],        fov: 62 },
+  gateBack:     { pos: [0, 3.0, 50],       look: [0, 4.5, 37],        fov: 62 },
+  materials:    { pos: [0, 3.4, 9.6],      look: [0, 3.1, 0],         fov: 58 },
+  matClose:     { pos: [2.6, 3.0, 0.3],     look: [1.2, 2.4, -1.5],    fov: 55 },
+};
+function setView(name) {
+  const v = VIEWS[name] || VIEWS.start;
+  camera.position.set(...v.pos);
+  camera.fov = v.fov || 58;
+  camera.updateProjectionMatrix();
+  camera.lookAt(new THREE.Vector3(...v.look));
+  camera.updateMatrixWorld();
+}
+setView(params.get('view') || 'start');
+
+// ── Material test board ─────────────────────────────────────────────────────
+async function buildMaterialTest() {
+  const M = getMaterials();
+  const g = new THREE.Group();
+  const add = (geo, mat, pos, rot = [0, 0, 0], tint = null) => {
+    const n = geo.attributes.position.count;
+    const col = new Float32Array(n * 3).fill(1);
+    if (tint) for (let i = 0; i < n; i++) { col[i * 3] = tint[0]; col[i * 3 + 1] = tint[1]; col[i * 3 + 2] = tint[2]; }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(...pos); m.rotation.set(...rot); m.castShadow = true; m.receiveShadow = true; g.add(m); return m;
+  };
+  const wallG = new THREE.BoxGeometry(14, 6, 0.5);
+  const uv = wallG.attributes.uv;
+  for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) { const k = f * 4 + i; uv.setXY(k, uv.getX(k) * (f < 2 ? 0.5 : (f < 4 ? 14 : 14)), uv.getY(k) * (f < 2 ? 6 : (f < 4 ? 0.5 : 6))); }
+  add(wallG, M.stone, [0, 4.2, -3]);
+  add(new THREE.BoxGeometry(5, 0.6, 4), M.stoneFloor, [-3, 0.9, 0.5]);
+  add(new THREE.BoxGeometry(4, 1.6, 2.5), M.stoneDark, [3.2, 1.1, 0.2]);
+  add(new THREE.BoxGeometry(2.4, 1.6, 1.6), M.stonePale, [-0.5, 1.4, 1.2]);
+  add(new THREE.BoxGeometry(2.0, 1.4, 1.6), M.stoneRubble, [2.2, 1.0, 2.2]);
+  add(new THREE.SphereGeometry(0.7, 32, 20), M.bronze, [-4.6, 1.6, 2.0]);
+  add(new THREE.SphereGeometry(0.6, 32, 20), M.gold, [-3.1, 1.5, 2.2]);
+  add(new THREE.SphereGeometry(0.65, 32, 20), M.iron, [-1.7, 1.55, 2.2]);
+  add(new THREE.BoxGeometry(2.6, 3.2, 0.18), M.wood, [0.7, 3.0, -2.4]);
+  add(new THREE.CylinderGeometry(0.08, 0.09, 1.2, 10), M.wax, [3.9, 1.8, 2.6]);
+  add(new THREE.SphereGeometry(0.12, 10, 8), M.flame, [3.9, 2.5, 2.6]);
+  // banner
+  const bn = add(new THREE.PlaneGeometry(1.8, 4.6), M.banner, [-5.6, 3.2, -2.2], [0, 0.2, 0]);
+  // glass
+  add(new THREE.CircleGeometry(1.75, 64), M.glassRose, [0, 4.4, -2.2]);
+  add(new THREE.PlaneGeometry(1.5, 3.8), M.glassLancet, [4.9, 4.4, -2.4]);
+  add(new THREE.PlaneGeometry(1.5, 3.8), M.glassAisle, [6.6, 4.4, -2.4]);
+  add(new THREE.PlaneGeometry(1.5, 3.8), M.glassApse, [-6.9, 4.3, -2.4]);
+  add(new THREE.PlaneGeometry(1.4, 3.6), M.glassLancetBroken, [2.9, 4.3, -2.2]);
+  // point light for local warmth
+  const pl = new THREE.PointLight(0xff9a4a, 24, 14, 2); pl.position.set(-4.8, 2.4, 1.5); g.add(pl);
+  scene.add(g);
+  setView('materials');
+}
+
+// ── Build world ─────────────────────────────────────────────────────────────
+let modules = null;
+async function buildWorld() {
+  const t0 = performance.now();
+  if (TEST === 'materials') { await buildMaterialTest(); return { buildMs: performance.now() - t0 }; }
+  addStandins();
+  const out = {};
+  let cath = null, stats = null, props = null, statues = null;
+  try { const m = await import('/src/world/cathedral.js'); cath = m.createCathedral({ quality: 'high' }); scene.add(cath.group); out.cathedral = { colliders: cath.colliders?.length || 0, lights: cath.lights?.length || 0, stats: cath.stats }; } catch (e) { console.warn('cathedral failed', e); out.cathedralError = String(e?.stack || e); }
+  try { const m = await import('/src/world/statues.js'); statues = m.createStatues({ quality: 'high' }); scene.add(statues.group); out.statues = { colliders: statues.colliders?.length || 0 }; } catch (e) { console.warn('statues failed', e); out.statuesError = String(e?.stack || e); }
+  try { const m = await import('/src/world/props.js'); props = m.createProps({ quality: 'high' }); scene.add(props.group); out.props = { colliders: props.colliders?.length || 0, fireAnchors: props.fireAnchors?.length || 0 }; } catch (e) { console.warn('props failed', e); out.propsError = String(e?.stack || e); }
+  modules = { cath, statues, props };
+  // local lights from descriptors + fire anchors (dev approximation of lead's atmosphere)
+  const plights = [];
+  const addPoint = (x, y, z, color = 0xff9a4a, intensity = 60, distance = 16, decay = 2) => {
+    const l = new THREE.PointLight(color, intensity, distance, decay); l.position.set(x, y, z); scene.add(l); plights.push(l); return l;
+  };
+  const anchors = [...(props?.fireAnchors || WORLD.fireAnchors)];
+  for (const a of anchors) addPoint(a.x, a.y + 0.15, a.z, a.color || 0xff9a4a, 62 * (a.intensity ?? 1) * (a.scale ?? 1), 15 + 4 * (a.scale ?? 1), 2);
+  for (const l of [...(cath?.lights || []), ...(props?.lights || []), ...(statues?.lights || [])]) {
+    if (l.type === 'point') addPoint(l.x, l.y, l.z, l.color ?? 0xffb070, l.intensity ?? 40, l.distance ?? 20, l.decay ?? 2);
+  }
+  out.pointLights = plights.length;
+  out.buildMs = Math.round(performance.now() - t0);
+  out.textureMs = getMaterials().__buildMs;
+  // shadows on hero meshes
+  scene.traverse((o) => { if (o.isMesh && o.material && !o.material.isShaderMaterial && !o.isInstancedMesh) { /* module sets its own */ } });
+  return out;
+}
+
+// ── Loop ────────────────────────────────────────────────────────────────────
+let elapsed = 0;
+const clock = new THREE.Clock();
+function frame() {
+  requestAnimationFrame(frame);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  elapsed += dt;
+  skyMat.uniforms.uTime.value = elapsed;
+  renderer.info.reset();
+  water.update(camera, elapsed);
+  const refl = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+  renderer.info.reset();
+  if (modules?.cath) modules.cath.update?.(dt, elapsed);
+  if (modules?.statues) modules.statues.update?.(dt, elapsed);
+  if (modules?.props) modules.props.update?.(dt, elapsed);
+  composer.render();
+  const main = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+  window.__FRAME_STATS = { main, refl, totalCalls: main.calls + refl.calls, totalTris: main.triangles + refl.triangles };
+  window.__FRAME = (window.__FRAME || 0) + 1;
+  window.__READY = true;
+}
+
+const hud = document.getElementById('hud');
+const buildInfo = await buildWorld();
+window.__BUILD = buildInfo;
+if (buildInfo.cathedralError || buildInfo.statuesError || buildInfo.propsError) {
+  hud.textContent = JSON.stringify(buildInfo, null, 1);
+}
+camera.updateMatrixWorld();
+// one warm-up pass so shadow maps settle
+water.update(camera, 0);
+composer.render();
+
+frame();
+setTimeout(() => {
+  const info = renderer.info;
+  const fs = window.__FRAME_STATS || { main: {}, refl: {}, totalCalls: 0, totalTris: 0 };
+  window.__STATS = {
+    mainCalls: fs.main?.calls, mainTris: fs.main?.triangles,
+    reflCalls: fs.refl?.calls, reflTris: fs.refl?.triangles,
+    totalCalls: fs.totalCalls, totalTris: fs.totalTris,
+    geometries: info.memory.geometries, textures: info.memory.textures,
+    build: buildInfo,
+  };
+}, 600);
+window.__setView = (name) => { setView(name); water.update(camera, elapsed); composer.render(); };
+window.__THREE = THREE; window.__SCENE = scene; window.__CAMERA = camera; window.__RENDERER = renderer; window.__WATER = water; window.__BLOOM = bloom;
+</script>
+</body>
+</html>

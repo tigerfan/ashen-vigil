@@ -1,0 +1,25 @@
+{
+  "name": "ashen-vigil",
+  "version": "1.0.0",
+  "description": "Ashen Vigil \u2014 a fully procedural third-person dark fantasy RPG in Three.js",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5174",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4180",
+    "gallery": "node scripts/gallery.mjs",
+    "gallery:extras": "node scripts/gallery-extras.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.57.0",
+    "vite": "^7.1.7"
+  },
+  "type": "module"
+}

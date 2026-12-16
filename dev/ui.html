@@ -1,0 +1,744 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2306080b'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23f6dfad'/%3E%3Ccircle cx='18' cy='15' r='6' fill='%2306080b'/%3E%3C/svg%3E" />
+    <title>ASHEN VIGIL — UI Dev Harness</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene" aria-label="Ashen Vigil backdrop"></canvas>
+      <div id="ui-root"></div>
+    </div>
+    <script type="module">
+      import '/src/styles.css';
+      import { createUI } from '/src/ui/ui.js';
+
+      // ── moody stand-in for the live 3D scene ────────────────────────────────
+      // Painted 2D backdrop (sky, eclipse, cathedral silhouette, flooded court,
+      // knight) so the interface can be judged over a bright/dark scene. The real
+      // game renders Three.js behind the same UI; the right half stays visible.
+      const params = new URLSearchParams(location.search);
+      const BRIGHT = params.get('bg') === 'bright';
+      const canvas = document.getElementById('scene');
+      const ctx = canvas.getContext('2d');
+      let W = 0, H = 0, DPR = 1, staticLayer = null;
+      let t0 = performance.now();
+
+      const rnd = (() => { let s = 20261215; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; })();
+      const embers = Array.from({ length: 44 }, () => ({
+        x: rnd(), y: rnd(), s: 0.6 + rnd() * 1.8, sp: 0.008 + rnd() * 0.022, ph: rnd() * 6.28, dr: (rnd() - 0.5) * 0.02,
+      }));
+
+      function resize() {
+        DPR = Math.min(2, window.devicePixelRatio || 1);
+        W = Math.floor(window.innerWidth * DPR);
+        H = Math.floor(window.innerHeight * DPR);
+        canvas.width = W;
+        canvas.height = H;
+        canvas.style.width = '100%';
+        canvas.style.height = '100%';
+        paintStatic();
+      }
+
+      function paintStatic() {
+        const off = document.createElement('canvas');
+        off.width = W; off.height = H;
+        const c = off.getContext('2d');
+        const w = W, h = H;
+        const horizon = h * 0.665;
+        const cx = w * 0.615;
+        const eclipse = { x: w * 0.585, y: h * 0.405, r: w * 0.066 };
+
+        // sky
+        const sky = c.createLinearGradient(0, 0, 0, horizon + h * 0.06);
+        if (BRIGHT) {
+          sky.addColorStop(0, '#0a1a26'); sky.addColorStop(0.32, '#1d3a44'); sky.addColorStop(0.54, '#4a5a54');
+          sky.addColorStop(0.68, '#b07c4a'); sky.addColorStop(0.8, '#d59a58'); sky.addColorStop(1, '#3a2c22');
+        } else {
+          sky.addColorStop(0, '#04080e'); sky.addColorStop(0.32, '#0b1a24'); sky.addColorStop(0.55, '#20343a');
+          sky.addColorStop(0.68, '#4c382c'); sky.addColorStop(0.8, '#2a1e1a'); sky.addColorStop(1, '#120e0e');
+        }
+        c.fillStyle = sky;
+        c.fillRect(0, 0, w, horizon + h * 0.06);
+
+        // cloud bands
+        for (let i = 0; i < 16; i++) {
+          const gx = w * (0.1 + rnd() * 0.9), gy = h * (0.06 + rnd() * 0.42), gr = w * (0.08 + rnd() * 0.2);
+          const g = c.createRadialGradient(gx, gy, 0, gx, gy, gr);
+          g.addColorStop(0, BRIGHT ? 'rgba(20,34,40,.32)' : 'rgba(6,12,18,.42)');
+          g.addColorStop(1, 'rgba(6,12,18,0)');
+          c.fillStyle = g;
+          c.fillRect(gx - gr, gy - gr, gr * 2, gr * 2);
+        }
+
+        // eclipse glow
+        const eg = c.createRadialGradient(eclipse.x, eclipse.y, eclipse.r * 0.4, eclipse.x, eclipse.y, eclipse.r * 7.5);
+        eg.addColorStop(0, BRIGHT ? 'rgba(255,196,120,.75)' : 'rgba(255,168,96,.5)');
+        eg.addColorStop(0.22, 'rgba(255,140,70,.24)');
+        eg.addColorStop(0.55, 'rgba(200,90,50,.1)');
+        eg.addColorStop(1, 'rgba(120,50,30,0)');
+        c.fillStyle = eg;
+        c.fillRect(eclipse.x - eclipse.r * 8, eclipse.y - eclipse.r * 8, eclipse.r * 16, eclipse.r * 16);
+
+        // eclipse corona rays
+        c.save();
+        c.translate(eclipse.x, eclipse.y);
+        for (let i = 0; i < 24; i++) {
+          const a = (i / 24) * Math.PI * 2 + 0.13;
+          const len = eclipse.r * (2.2 + (i % 3) * 1.1);
+          const g = c.createLinearGradient(Math.cos(a) * eclipse.r, Math.sin(a) * eclipse.r, Math.cos(a) * len, Math.sin(a) * len);
+          g.addColorStop(0, 'rgba(255,214,150,.42)');
+          g.addColorStop(1, 'rgba(255,160,80,0)');
+          c.strokeStyle = g;
+          c.lineWidth = eclipse.r * 0.12;
+          c.beginPath();
+          c.moveTo(Math.cos(a) * eclipse.r * 1.02, Math.sin(a) * eclipse.r * 1.02);
+          c.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+          c.stroke();
+        }
+        // dark disc + bright rim
+        const disc = c.createRadialGradient(0, 0, eclipse.r * 0.2, 0, 0, eclipse.r);
+        disc.addColorStop(0, '#07080a'); disc.addColorStop(0.82, '#0a0b0d'); disc.addColorStop(0.94, '#d8a05e'); disc.addColorStop(1, '#ffe6b8');
+        c.fillStyle = disc;
+        c.beginPath(); c.arc(0, 0, eclipse.r, 0, Math.PI * 2); c.fill();
+        // diamond ring
+        c.fillStyle = '#fff3d0';
+        c.beginPath(); c.arc(0, -eclipse.r * 1.02, eclipse.r * 0.11, 0, Math.PI * 2); c.fill();
+        c.restore();
+
+        // ── distant cathedral silhouette ─────────────────────────────────────
+        const spireH = h * 0.47;
+        const bodyTop = horizon - h * 0.27;
+        const facadeW = w * 0.26;
+        const towerW = w * 0.052;
+        const towerL = cx - facadeW * 0.5 - towerW * 0.1;
+        const towerR = cx + facadeW * 0.5 - towerW * 0.9;
+
+        c.fillStyle = '#05070a';
+        // main nave body
+        c.fillRect(cx - facadeW * 0.5, bodyTop, facadeW, horizon - bodyTop + 4);
+        // gable
+        c.beginPath();
+        c.moveTo(cx - facadeW * 0.42, bodyTop + 2);
+        c.lineTo(cx, bodyTop - h * 0.085);
+        c.lineTo(cx + facadeW * 0.42, bodyTop + 2);
+        c.closePath(); c.fill();
+        // roof ridge behind
+        c.beginPath();
+        c.moveTo(cx - facadeW * 0.36, bodyTop);
+        c.lineTo(cx - facadeW * 0.14, horizon - h * 0.39);
+        c.lineTo(cx + facadeW * 0.14, horizon - h * 0.39);
+        c.lineTo(cx + facadeW * 0.36, bodyTop);
+        c.closePath(); c.fill();
+
+        // towers
+        function tower(x, topY, spireTop, ruined) {
+          c.fillStyle = '#05070a';
+          c.fillRect(x - towerW * 0.5, topY, towerW, horizon - topY + 4);
+          if (!ruined) {
+            c.beginPath();
+            c.moveTo(x - towerW * 0.58, topY);
+            c.lineTo(x, spireTop);
+            c.lineTo(x + towerW * 0.58, topY);
+            c.closePath(); c.fill();
+            // cross
+            c.strokeStyle = '#05070a'; c.lineWidth = Math.max(1.5, w * 0.0016);
+            c.beginPath();
+            c.moveTo(x, spireTop); c.lineTo(x, spireTop - h * 0.035);
+            c.moveTo(x - w * 0.007, spireTop - h * 0.024); c.lineTo(x + w * 0.007, spireTop - h * 0.024);
+            c.stroke();
+          } else {
+            // jagged ruined top
+            c.beginPath();
+            c.moveTo(x - towerW * 0.5, topY);
+            c.lineTo(x - towerW * 0.42, topY - h * 0.022);
+            c.lineTo(x - towerW * 0.28, topY - h * 0.008);
+            c.lineTo(x - towerW * 0.16, topY - h * 0.036);
+            c.lineTo(x - towerW * 0.04, topY - h * 0.014);
+            c.lineTo(x + towerW * 0.1, topY - h * 0.024);
+            c.lineTo(x + towerW * 0.24, topY - h * 0.006);
+            c.lineTo(x + towerW * 0.38, topY - h * 0.018);
+            c.lineTo(x + towerW * 0.5, topY);
+            c.closePath(); c.fill();
+          }
+          // pinnacles
+          c.fillStyle = '#05070a';
+          c.beginPath();
+          c.moveTo(x - towerW * 0.62, topY + h * 0.03);
+          c.lineTo(x - towerW * 0.5, topY - h * 0.028);
+          c.lineTo(x - towerW * 0.38, topY + h * 0.03);
+          c.closePath(); c.fill();
+          c.beginPath();
+          c.moveTo(x + towerW * 0.38, topY + h * 0.03);
+          c.lineTo(x + towerW * 0.5, topY - h * 0.028);
+          c.lineTo(x + towerW * 0.62, topY + h * 0.03);
+          c.closePath(); c.fill();
+        }
+        tower(towerL - towerW * 0.1, horizon - h * 0.36, horizon - spireH * 0.86, true);
+        tower(towerR + towerW * 0.9, horizon - h * 0.385, horizon - spireH, false);
+
+        // flying buttresses
+        c.strokeStyle = '#05070a';
+        c.lineWidth = Math.max(3, w * 0.004);
+        for (let i = 1; i <= 3; i++) {
+          const bx = cx - facadeW * 0.5 - i * w * 0.018;
+          c.beginPath();
+          c.moveTo(bx, horizon - h * 0.02);
+          c.quadraticCurveTo(bx - w * 0.012, horizon - h * 0.14, cx - facadeW * 0.48, horizon - h * 0.2);
+          c.stroke();
+          const bxr = cx + facadeW * 0.5 + i * w * 0.018;
+          c.beginPath();
+          c.moveTo(bxr, horizon - h * 0.02);
+          c.quadraticCurveTo(bxr + w * 0.012, horizon - h * 0.14, cx + facadeW * 0.48, horizon - h * 0.2);
+          c.stroke();
+        }
+
+        // portal arch (deep dark opening with faint inner glow)
+        const portalW = facadeW * 0.2;
+        c.fillStyle = '#020304';
+        c.beginPath();
+        c.moveTo(cx - portalW * 0.5, horizon);
+        c.lineTo(cx - portalW * 0.5, horizon - h * 0.12);
+        c.quadraticCurveTo(cx, horizon - h * 0.21, cx + portalW * 0.5, horizon - h * 0.12);
+        c.lineTo(cx + portalW * 0.5, horizon);
+        c.closePath(); c.fill();
+        const pg = c.createRadialGradient(cx, horizon - h * 0.06, 0, cx, horizon - h * 0.06, portalW * 1.2);
+        pg.addColorStop(0, 'rgba(255,170,90,.3)'); pg.addColorStop(1, 'rgba(255,140,60,0)');
+        c.fillStyle = pg;
+        c.fillRect(cx - portalW * 1.3, horizon - h * 0.2, portalW * 2.6, h * 0.2);
+        // stairs
+        c.fillStyle = '#07090b';
+        c.beginPath();
+        c.moveTo(cx - w * 0.1, horizon + h * 0.015);
+        c.lineTo(cx - w * 0.14, horizon + h * 0.075);
+        c.lineTo(cx + w * 0.14, horizon + h * 0.075);
+        c.lineTo(cx + w * 0.1, horizon + h * 0.015);
+        c.closePath(); c.fill();
+        c.strokeStyle = 'rgba(214,170,110,.16)';
+        c.lineWidth = Math.max(1, w * 0.001);
+        for (let i = 1; i < 7; i++) {
+          const yy = horizon + h * 0.015 + (h * 0.06 * i) / 7;
+          const half = w * 0.1 + (w * 0.04 * i) / 7;
+          c.beginPath(); c.moveTo(cx - half, yy); c.lineTo(cx + half, yy); c.stroke();
+        }
+
+        // rose window
+        const rose = { x: cx, y: bodyTop + h * 0.075, r: w * 0.021 };
+        const rg = c.createRadialGradient(rose.x, rose.y, 0, rose.x, rose.y, rose.r * 5);
+        rg.addColorStop(0, 'rgba(255,190,110,.8)'); rg.addColorStop(0.25, 'rgba(255,150,70,.38)'); rg.addColorStop(1, 'rgba(255,120,50,0)');
+        c.fillStyle = rg;
+        c.fillRect(rose.x - rose.r * 5, rose.y - rose.r * 5, rose.r * 10, rose.r * 10);
+        c.fillStyle = BRIGHT ? '#ffd08a' : '#f6bd76';
+        c.beginPath(); c.arc(rose.x, rose.y, rose.r, 0, Math.PI * 2); c.fill();
+        c.strokeStyle = '#1a100a'; c.lineWidth = Math.max(1.5, w * 0.0016);
+        c.beginPath(); c.arc(rose.x, rose.y, rose.r, 0, Math.PI * 2); c.stroke();
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          c.beginPath();
+          c.moveTo(rose.x, rose.y);
+          c.lineTo(rose.x + Math.cos(a) * rose.r, rose.y + Math.sin(a) * rose.r);
+          c.stroke();
+        }
+        c.beginPath(); c.arc(rose.x, rose.y, rose.r * 0.42, 0, Math.PI * 2); c.stroke();
+        c.beginPath(); c.arc(rose.x, rose.y, rose.r * 0.16, 0, Math.PI * 2); c.fillStyle = '#1a100a'; c.fill();
+
+        // lancet windows glowing
+        const lancets = [
+          [towerL - towerW * 0.1, horizon - h * 0.25, towerW * 0.34, h * 0.09],
+          [towerL - towerW * 0.1, horizon - h * 0.14, towerW * 0.34, h * 0.07],
+          [towerR + towerW * 0.9, horizon - h * 0.27, towerW * 0.34, h * 0.09],
+          [towerR + towerW * 0.9, horizon - h * 0.15, towerW * 0.34, h * 0.07],
+          [cx - facadeW * 0.3, bodyTop + h * 0.12, facadeW * 0.055, h * 0.13],
+          [cx + facadeW * 0.3, bodyTop + h * 0.12, facadeW * 0.055, h * 0.13],
+          [cx - facadeW * 0.16, bodyTop + h * 0.14, facadeW * 0.042, h * 0.1],
+          [cx + facadeW * 0.16, bodyTop + h * 0.14, facadeW * 0.042, h * 0.1],
+        ];
+        for (const [lx, ly, lw, lh] of lancets) {
+          const lg = c.createRadialGradient(lx + lw / 2, ly + lh / 2, 0, lx + lw / 2, ly + lh / 2, lw * 4.5);
+          lg.addColorStop(0, 'rgba(255,182,100,.62)'); lg.addColorStop(1, 'rgba(255,140,60,0)');
+          c.fillStyle = lg;
+          c.fillRect(lx - lw * 4, ly - lw * 2, lw * 9, lh + lw * 5);
+          c.fillStyle = BRIGHT ? '#ffe0ae' : '#ffbf7a';
+          c.beginPath();
+          c.moveTo(lx, ly + lh);
+          c.lineTo(lx, ly + lw * 0.6);
+          c.quadraticCurveTo(lx + lw * 0.5, ly - lw * 0.5, lx + lw, ly + lw * 0.6);
+          c.lineTo(lx + lw, ly + lh);
+          c.closePath(); c.fill();
+        }
+
+        // warm rim light along facade edges (backlit by eclipse)
+        c.strokeStyle = 'rgba(255,190,120,.28)';
+        c.lineWidth = Math.max(1.5, w * 0.0014);
+        c.beginPath();
+        c.moveTo(cx - facadeW * 0.5, horizon - 2);
+        c.lineTo(cx - facadeW * 0.5, bodyTop);
+        c.lineTo(cx - facadeW * 0.42, bodyTop);
+        c.lineTo(cx, bodyTop - h * 0.085);
+        c.lineTo(cx + facadeW * 0.42, bodyTop);
+        c.stroke();
+
+        // ── statues silhouettes ─────────────────────────────────────────────
+        function guardian(x, baseY, s, headless) {
+          c.fillStyle = '#040609';
+          // plinth
+          c.fillRect(x - s * 0.34, baseY - s * 0.38, s * 0.68, s * 0.4);
+          c.fillStyle = '#06080b';
+          // body / cloak
+          c.beginPath();
+          c.moveTo(x - s * 0.28, baseY - s * 0.38);
+          c.quadraticCurveTo(x - s * 0.34, baseY - s * 0.9, x - s * 0.2, baseY - s * 1.32);
+          c.lineTo(x + s * 0.2, baseY - s * 1.32);
+          c.quadraticCurveTo(x + s * 0.34, baseY - s * 0.9, x + s * 0.28, baseY - s * 0.38);
+          c.closePath(); c.fill();
+          // pauldrons
+          c.beginPath(); c.ellipse(x - s * 0.24, baseY - s * 1.26, s * 0.16, s * 0.12, -0.3, 0, Math.PI * 2); c.fill();
+          c.beginPath(); c.ellipse(x + s * 0.24, baseY - s * 1.26, s * 0.16, s * 0.12, 0.3, 0, Math.PI * 2); c.fill();
+          // hood / head
+          if (!headless) {
+            c.beginPath();
+            c.moveTo(x - s * 0.15, baseY - s * 1.34);
+            c.quadraticCurveTo(x, baseY - s * 1.72, x + s * 0.15, baseY - s * 1.34);
+            c.closePath(); c.fill();
+            // crown spikes
+            c.beginPath();
+            c.moveTo(x - s * 0.13, baseY - s * 1.52);
+            c.lineTo(x - s * 0.1, baseY - s * 1.74);
+            c.lineTo(x - s * 0.03, baseY - s * 1.6);
+            c.lineTo(x, baseY - s * 1.82);
+            c.lineTo(x + s * 0.03, baseY - s * 1.6);
+            c.lineTo(x + s * 0.1, baseY - s * 1.74);
+            c.lineTo(x + s * 0.13, baseY - s * 1.52);
+            c.closePath(); c.fill();
+          }
+          // greatsword point-down
+          c.fillStyle = '#0a0d10';
+          c.beginPath();
+          c.moveTo(x - s * 0.045, baseY - s * 1.35);
+          c.lineTo(x + s * 0.045, baseY - s * 1.35);
+          c.lineTo(x + s * 0.02, baseY - s * 0.28);
+          c.lineTo(x, baseY - s * 0.14);
+          c.lineTo(x - s * 0.02, baseY - s * 0.28);
+          c.closePath(); c.fill();
+          c.fillRect(x - s * 0.16, baseY - s * 1.4, s * 0.32, s * 0.05);
+          // rim highlight
+          c.strokeStyle = 'rgba(255,190,120,.25)';
+          c.lineWidth = Math.max(1, w * 0.001);
+          c.beginPath();
+          c.moveTo(x - s * 0.27, baseY - s * 0.42);
+          c.quadraticCurveTo(x - s * 0.33, baseY - s * 0.9, x - s * 0.2, baseY - s * 1.32);
+          c.stroke();
+        }
+        guardian(cx - w * 0.115, horizon + h * 0.035, h * 0.19, false);
+        guardian(cx + w * 0.115, horizon + h * 0.035, h * 0.19, true);
+
+        // weeping saint, far left
+        c.fillStyle = '#04060a';
+        const sx = w * 0.335, sy = horizon + h * 0.075;
+        c.beginPath();
+        c.moveTo(sx - w * 0.03, sy);
+        c.quadraticCurveTo(sx - w * 0.038, sy - h * 0.2, sx - w * 0.016, sy - h * 0.29);
+        c.quadraticCurveTo(sx, sy - h * 0.34, sx + w * 0.016, sy - h * 0.29);
+        c.quadraticCurveTo(sx + w * 0.038, sy - h * 0.2, sx + w * 0.03, sy);
+        c.closePath(); c.fill();
+        c.beginPath(); c.arc(sx, sy - h * 0.315, w * 0.014, 0, Math.PI * 2); c.fill();
+        // halo
+        c.strokeStyle = 'rgba(255,190,110,.5)';
+        c.lineWidth = Math.max(1.5, w * 0.0018);
+        c.beginPath(); c.arc(sx, sy - h * 0.315, w * 0.024, 0, Math.PI * 2); c.stroke();
+
+        // fallen colossus at right
+        c.fillStyle = '#05070a';
+        c.beginPath();
+        c.ellipse(w * 0.85, horizon + h * 0.06, w * 0.045, h * 0.058, 0.2, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.moveTo(w * 0.89, horizon + h * 0.09);
+        c.quadraticCurveTo(w * 0.93, horizon + h * 0.02, w * 0.955, horizon - h * 0.02);
+        c.lineTo(w * 0.97, horizon - h * 0.005);
+        c.quadraticCurveTo(w * 0.94, horizon + h * 0.05, w * 0.915, horizon + h * 0.105);
+        c.closePath(); c.fill();
+
+        // distant dead trees
+        function tree(x, baseY, s, seed) {
+          c.strokeStyle = '#04060a';
+          c.lineCap = 'round';
+          function branch(bx, by, len, ang, depth) {
+            if (depth <= 0 || len < 3) return;
+            const nx = bx + Math.cos(ang) * len, ny = by + Math.sin(ang) * len;
+            c.lineWidth = Math.max(1, depth * 1.3 * (w / 1600));
+            c.beginPath(); c.moveTo(bx, by); c.lineTo(nx, ny); c.stroke();
+            const sw = Math.sin(seed + depth * 2.3 + bx * 0.01) * 0.5;
+            branch(nx, ny, len * 0.7, ang - 0.36 + sw * 0.2, depth - 1);
+            branch(nx, ny, len * 0.64, ang + 0.4 + sw * 0.22, depth - 1);
+            if (depth > 2) branch(nx, ny, len * 0.5, ang + sw * 0.3, depth - 2);
+          }
+          branch(x, baseY, s, -Math.PI / 2, 6);
+        }
+        tree(w * 0.2, horizon + h * 0.1, h * 0.09, 1.2);
+        tree(w * 0.92, horizon + h * 0.09, h * 0.1, 2.6);
+        tree(w * 0.045, horizon + h * 0.16, h * 0.13, 4.1);
+
+        // ── water ───────────────────────────────────────────────────────────
+        const wy = horizon + h * 0.05;
+        const wg = c.createLinearGradient(0, wy, 0, h);
+        if (BRIGHT) { wg.addColorStop(0, '#5c5a48'); wg.addColorStop(0.14, '#2a3a38'); wg.addColorStop(0.5, '#0e1c20'); wg.addColorStop(1, '#050b0d'); }
+        else { wg.addColorStop(0, '#3a2f24'); wg.addColorStop(0.12, '#1a2a2c'); wg.addColorStop(0.45, '#0a1619'); wg.addColorStop(1, '#030709'); }
+        c.fillStyle = wg;
+        c.fillRect(0, wy, w, h - wy);
+
+        // reflection: mirrored glow + simplified silhouette
+        c.save();
+        c.beginPath(); c.rect(0, wy, w, h - wy); c.clip();
+        c.globalAlpha = BRIGHT ? 0.5 : 0.42;
+        c.translate(0, wy * 2);
+        c.scale(1, -1);
+        // eclipse reflection glow
+        const rg2 = c.createRadialGradient(eclipse.x, eclipse.y + h * 0.1, 0, eclipse.x, eclipse.y + h * 0.1, eclipse.r * 5.4);
+        rg2.addColorStop(0, 'rgba(255,180,100,.85)'); rg2.addColorStop(0.3, 'rgba(230,120,60,.34)'); rg2.addColorStop(1, 'rgba(120,50,20,0)');
+        c.fillStyle = rg2;
+        c.fillRect(eclipse.x - eclipse.r * 6, wy - h * 0.05, eclipse.r * 12, h * 0.7);
+        // silhouette reflection
+        c.fillStyle = '#04070a';
+        c.globalAlpha *= 0.85;
+        c.fillRect(cx - facadeW * 0.5, bodyTop, facadeW, horizon - bodyTop + 4);
+        c.beginPath(); c.moveTo(cx - facadeW * 0.42, bodyTop + 2); c.lineTo(cx, bodyTop - h * 0.085); c.lineTo(cx + facadeW * 0.42, bodyTop + 2); c.closePath(); c.fill();
+        c.fillRect(towerL - towerW * 0.6, horizon - h * 0.36, towerW, h * 0.36);
+        c.fillRect(towerR + towerW * 0.4, horizon - h * 0.385, towerW, h * 0.385);
+        c.beginPath(); c.moveTo(towerR + towerW * 0.4, horizon - h * 0.385); c.lineTo(towerR + towerW * 0.9, horizon - spireH); c.lineTo(towerR + towerW * 1.4, horizon - h * 0.385); c.closePath(); c.fill();
+        // rose reflection
+        c.fillStyle = 'rgba(255,180,100,.7)';
+        c.beginPath(); c.arc(cx, wy - (wy - (bodyTop + h * 0.075)) + (wy - (bodyTop + h * 0.075)) * 0, w * 0.016, 0, Math.PI * 2); c.fill();
+        c.restore();
+
+        // water ripple strips
+        for (let i = 0; i < 90; i++) {
+          const yy = wy + Math.pow(rnd(), 1.5) * (h - wy);
+          const lw = w * (0.02 + rnd() * 0.14);
+          const lx = w * (0.28 + rnd() * 0.64);
+          c.strokeStyle = rnd() > 0.45 ? `rgba(255,190,120,${0.03 + rnd() * 0.07})` : `rgba(180,210,215,${0.02 + rnd() * 0.05})`;
+          c.lineWidth = Math.max(1, (w / 1600) * (0.6 + rnd() * 1.4));
+          c.beginPath();
+          c.moveTo(lx, yy);
+          c.quadraticCurveTo(lx + lw * 0.5, yy + (rnd() - 0.5) * 4, lx + lw, yy);
+          c.stroke();
+        }
+
+        // mist band at horizon
+        const mg = c.createLinearGradient(0, horizon - h * 0.05, 0, horizon + h * 0.12);
+        mg.addColorStop(0, 'rgba(140,170,170,0)');
+        mg.addColorStop(0.45, BRIGHT ? 'rgba(200,190,160,.2)' : 'rgba(110,140,140,.16)');
+        mg.addColorStop(1, 'rgba(100,130,130,0)');
+        c.fillStyle = mg;
+        c.fillRect(0, horizon - h * 0.05, w, h * 0.17);
+
+        // ── causeway + knight ───────────────────────────────────────────────
+        const kx = cx - w * 0.005;
+        const kBase = h * 0.935;
+        const kTop = horizon + h * 0.075;
+        // causeway path
+        c.fillStyle = '#0a0b0c';
+        c.beginPath();
+        c.moveTo(kx - w * 0.14, h + 10);
+        c.quadraticCurveTo(kx - w * 0.09, h * 0.84, kx - w * 0.035, kTop);
+        c.lineTo(kx + w * 0.035, kTop);
+        c.quadraticCurveTo(kx + w * 0.09, h * 0.84, kx + w * 0.14, h + 10);
+        c.closePath(); c.fill();
+        // wet highlights on causeway
+        for (let i = 0; i < 16; i++) {
+          const p = i / 16;
+          const yy = kTop + Math.pow(p, 1.7) * (h - kTop);
+          const half = w * 0.035 + Math.pow(p, 1.7) * w * 0.105;
+          c.strokeStyle = `rgba(214,180,130,${0.05 + (1 - p) * 0.12})`;
+          c.lineWidth = Math.max(1, w * 0.0012);
+          c.beginPath();
+          c.moveTo(kx - half * (0.5 + rnd() * 0.4), yy);
+          c.lineTo(kx + half * (0.5 + rnd() * 0.4), yy);
+          c.stroke();
+        }
+        // puddle reflection of eclipse on causeway
+        const pg2 = c.createRadialGradient(kx, h * 0.86, 0, kx, h * 0.86, w * 0.11);
+        pg2.addColorStop(0, 'rgba(255,180,110,.16)'); pg2.addColorStop(1, 'rgba(255,160,80,0)');
+        c.fillStyle = pg2;
+        c.fillRect(kx - w * 0.14, h * 0.7, w * 0.28, h * 0.3);
+
+        // knight silhouette
+        const ks = h * 0.215; // knight height
+        const kf = kBase;
+        // cape
+        c.fillStyle = '#210c0e';
+        c.beginPath();
+        c.moveTo(kx - ks * 0.14, kf - ks * 0.78);
+        c.quadraticCurveTo(kx - ks * 0.34, kf - ks * 0.35, kx - ks * 0.24, kf - ks * 0.02);
+        c.lineTo(kx + ks * 0.02, kf - ks * 0.06);
+        c.quadraticCurveTo(kx + ks * 0.16, kf - ks * 0.45, kx + ks * 0.13, kf - ks * 0.8);
+        c.closePath(); c.fill();
+        c.fillStyle = '#3a1215';
+        c.beginPath();
+        c.moveTo(kx - ks * 0.14, kf - ks * 0.78);
+        c.quadraticCurveTo(kx - ks * 0.3, kf - ks * 0.4, kx - ks * 0.23, kf - ks * 0.04);
+        c.lineTo(kx - ks * 0.1, kf - ks * 0.06);
+        c.quadraticCurveTo(kx - ks * 0.14, kf - ks * 0.42, kx - ks * 0.06, kf - ks * 0.79);
+        c.closePath(); c.fill();
+        // legs
+        c.fillStyle = '#070a0d';
+        c.beginPath();
+        c.moveTo(kx - ks * 0.13, kf - ks * 0.42);
+        c.lineTo(kx - ks * 0.09, kf);
+        c.lineTo(kx - ks * 0.01, kf);
+        c.lineTo(kx + ks * 0.02, kf - ks * 0.44);
+        c.closePath(); c.fill();
+        c.beginPath();
+        c.moveTo(kx + ks * 0.02, kf - ks * 0.44);
+        c.lineTo(kx + ks * 0.06, kf);
+        c.lineTo(kx + ks * 0.14, kf);
+        c.lineTo(kx + ks * 0.15, kf - ks * 0.44);
+        c.closePath(); c.fill();
+        // torso
+        c.fillStyle = '#0a0d11';
+        c.beginPath();
+        c.moveTo(kx - ks * 0.19, kf - ks * 0.44);
+        c.quadraticCurveTo(kx - ks * 0.22, kf - ks * 0.74, kx - ks * 0.16, kf - ks * 0.86);
+        c.lineTo(kx + ks * 0.16, kf - ks * 0.86);
+        c.quadraticCurveTo(kx + ks * 0.22, kf - ks * 0.74, kx + ks * 0.19, kf - ks * 0.44);
+        c.closePath(); c.fill();
+        // pauldrons
+        c.beginPath(); c.ellipse(kx - ks * 0.2, kf - ks * 0.82, ks * 0.13, ks * 0.095, -0.25, 0, Math.PI * 2); c.fill();
+        c.beginPath(); c.ellipse(kx + ks * 0.2, kf - ks * 0.82, ks * 0.13, ks * 0.095, 0.25, 0, Math.PI * 2); c.fill();
+        // arms
+        c.beginPath(); c.moveTo(kx - ks * 0.24, kf - ks * 0.79); c.lineTo(kx - ks * 0.29, kf - ks * 0.52); c.lineTo(kx - ks * 0.22, kf - ks * 0.44); c.lineTo(kx - ks * 0.17, kf - ks * 0.68); c.closePath(); c.fill();
+        c.beginPath(); c.moveTo(kx + ks * 0.24, kf - ks * 0.79); c.lineTo(kx + ks * 0.3, kf - ks * 0.54); c.lineTo(kx + ks * 0.23, kf - ks * 0.44); c.lineTo(kx + ks * 0.17, kf - ks * 0.68); c.closePath(); c.fill();
+        // helm
+        c.beginPath();
+        c.moveTo(kx - ks * 0.105, kf - ks * 0.86);
+        c.quadraticCurveTo(kx - ks * 0.115, kf - ks * 1.04, kx, kf - ks * 1.07);
+        c.quadraticCurveTo(kx + ks * 0.115, kf - ks * 1.04, kx + ks * 0.105, kf - ks * 0.86);
+        c.closePath(); c.fill();
+        // crown crest / plume
+        c.fillStyle = '#2b1214';
+        c.beginPath();
+        c.moveTo(kx - ks * 0.03, kf - ks * 1.05);
+        c.quadraticCurveTo(kx - ks * 0.14, kf - ks * 1.22, kx - ks * 0.22, kf - ks * 1.16);
+        c.quadraticCurveTo(kx - ks * 0.11, kf - ks * 1.12, kx - ks * 0.07, kf - ks * 1.03);
+        c.closePath(); c.fill();
+        c.fillStyle = '#c9a05a';
+        c.beginPath();
+        c.moveTo(kx - ks * 0.085, kf - ks * 1.0); c.lineTo(kx - ks * 0.12, kf - ks * 1.08); c.lineTo(kx - ks * 0.05, kf - ks * 1.03);
+        c.closePath(); c.fill();
+        // greatsword on shoulder
+        c.save();
+        c.translate(kx + ks * 0.25, kf - ks * 0.68);
+        c.rotate(0.42);
+        c.fillStyle = '#0d1115';
+        c.fillRect(-ks * 0.035, -ks * 0.86, ks * 0.07, ks * 1.02);
+        c.fillStyle = '#b8924f';
+        c.fillRect(-ks * 0.12, -ks * 0.86, ks * 0.24, ks * 0.045);
+        c.fillRect(-ks * 0.03, -ks * 1.0, ks * 0.06, ks * 0.16);
+        c.restore();
+        // warm rim light on knight's left side (facing eclipse)
+        c.strokeStyle = 'rgba(255,190,120,.55)';
+        c.lineWidth = Math.max(1.4, w * 0.0015);
+        c.beginPath();
+        c.moveTo(kx - ks * 0.19, kf - ks * 0.46);
+        c.quadraticCurveTo(kx - ks * 0.22, kf - ks * 0.74, kx - ks * 0.16, kf - ks * 0.86);
+        c.quadraticCurveTo(kx - ks * 0.115, kf - ks * 1.04, kx, kf - ks * 1.07);
+        c.stroke();
+        c.strokeStyle = 'rgba(255,190,120,.35)';
+        c.beginPath();
+        c.moveTo(kx - ks * 0.13, kf - ks * 0.44);
+        c.lineTo(kx - ks * 0.09, kf);
+        c.stroke();
+
+        // foreground ruins framing — left arcade + right gravestones + reeds
+        c.fillStyle = '#030507';
+        // left ruined wall / arcade
+        c.beginPath();
+        c.moveTo(0, horizon + h * 0.02);
+        c.lineTo(w * 0.06, horizon - h * 0.03);
+        c.lineTo(w * 0.075, horizon + h * 0.09);
+        c.lineTo(w * 0.09, horizon + h * 0.015);
+        c.lineTo(w * 0.13, horizon + h * 0.06);
+        c.lineTo(w * 0.14, h);
+        c.lineTo(0, h);
+        c.closePath(); c.fill();
+        // right rocks / wall
+        c.beginPath();
+        c.moveTo(w, horizon + h * 0.01);
+        c.lineTo(w * 0.955, horizon + h * 0.03);
+        c.lineTo(w * 0.94, horizon + h * 0.085);
+        c.lineTo(w * 0.9, horizon + h * 0.07);
+        c.lineTo(w * 0.88, horizon + h * 0.12);
+        c.lineTo(w * 0.91, horizon + h * 0.18);
+        c.lineTo(w * 0.87, h);
+        c.lineTo(w, h);
+        c.closePath(); c.fill();
+
+        // gravestones right
+        for (let i = 0; i < 7; i++) {
+          const gx = w * (0.74 + i * 0.026 + rnd() * 0.01);
+          const gy = horizon + h * (0.16 + i * 0.012);
+          const gh = h * (0.03 + rnd() * 0.02);
+          c.fillStyle = '#040608';
+          c.save(); c.translate(gx, gy); c.rotate((rnd() - 0.5) * 0.24);
+          c.beginPath();
+          c.moveTo(-gh * 0.28, 0); c.lineTo(-gh * 0.28, -gh * 0.75);
+          c.quadraticCurveTo(0, -gh * 1.18, gh * 0.28, -gh * 0.75);
+          c.lineTo(gh * 0.28, 0); c.closePath(); c.fill();
+          c.restore();
+        }
+        // reeds bottom corners
+        c.strokeStyle = '#04070a';
+        c.lineCap = 'round';
+        for (let i = 0; i < 70; i++) {
+          const side = i % 2 === 0 ? 0 : 1;
+          const rx = side ? w * (0.86 + rnd() * 0.14) : w * rnd() * 0.16;
+          const ry = h + 4;
+          const rh = h * (0.05 + rnd() * 0.12);
+          c.lineWidth = Math.max(1, (w / 1600) * (0.8 + rnd() * 1.6));
+          c.beginPath();
+          c.moveTo(rx, ry);
+          c.quadraticCurveTo(rx + (rnd() - 0.5) * 26, ry - rh * 0.6, rx + (rnd() - 0.5) * 58, ry - rh);
+          c.stroke();
+        }
+        // foreground branches top
+        c.strokeStyle = '#030507';
+        c.lineWidth = Math.max(2, w * 0.004);
+        c.beginPath();
+        c.moveTo(w, 0);
+        c.quadraticCurveTo(w * 0.9, h * 0.04, w * 0.83, h * 0.1);
+        c.stroke();
+        c.lineWidth = Math.max(1, w * 0.002);
+        c.beginPath();
+        c.moveTo(w * 0.93, h * 0.03);
+        c.quadraticCurveTo(w * 0.9, h * 0.09, w * 0.905, h * 0.15);
+        c.stroke();
+        c.beginPath();
+        c.moveTo(w * 0.07, h * 0.09);
+        c.quadraticCurveTo(w * 0.13, h * 0.1, w * 0.16, h * 0.17);
+        c.stroke();
+
+        // vignette
+        const vg = c.createRadialGradient(w * 0.52, h * 0.46, h * 0.2, w * 0.52, h * 0.46, Math.max(w, h) * 0.78);
+        vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(0.62, 'rgba(0,0,0,.28)'); vg.addColorStop(1, 'rgba(0,0,0,.82)');
+        c.fillStyle = vg;
+        c.fillRect(0, 0, w, h);
+
+        staticLayer = off;
+      }
+
+      function drawFrame(now) {
+        const t = (now - t0) / 1000;
+        ctx.clearRect(0, 0, W, H);
+        if (staticLayer) ctx.drawImage(staticLayer, 0, 0);
+        // animated embers
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (const e of embers) {
+          const y = ((e.y - t * e.sp) % 1 + 1) % 1;
+          const x = ((e.x + Math.sin(t * 0.4 + e.ph) * e.dr + 0.1) % 1 + 1) % 1;
+          const px = W * (0.32 + x * 0.68);
+          const py = H * (0.12 + y * 0.86);
+          const a = 0.25 + 0.55 * Math.max(0, Math.sin(t * 1.4 + e.ph * 3));
+          const r = e.s * (W / 1600) * 1.6;
+          const g = ctx.createRadialGradient(px, py, 0, px, py, r * 4);
+          g.addColorStop(0, `rgba(255,214,150,${a})`);
+          g.addColorStop(0.35, `rgba(255,150,70,${a * 0.6})`);
+          g.addColorStop(1, 'rgba(255,120,40,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(px - r * 4, py - r * 4, r * 8, r * 8);
+        }
+        ctx.restore();
+        requestAnimationFrame(drawFrame);
+      }
+
+      window.addEventListener('resize', resize);
+      resize();
+      requestAnimationFrame(drawFrame);
+
+      // ── UI harness ──────────────────────────────────────────────────────────
+      const log = [];
+      window.__log = log;
+      let muted = false;
+      const handlers = {
+        onStart: () => {
+          log.push('onStart');
+          ui.hideTitle();
+          ui.showHUD();
+        },
+        onResume: () => { log.push('onResume'); ui.setPaused(false); },
+        onRestart: () => { log.push('onRestart'); ui.hideEnding(); ui.setPaused(false); ui.hideTitle(); ui.showHUD(); },
+        onQuit: () => { log.push('onQuit'); ui.hideEnding(); ui.hideDeath(); ui.setPaused(false); ui.hideHUD(); ui.showTitle(); },
+        onToggleMute: () => { log.push('onToggleMute'); muted = !muted; ui.setMuted(muted); },
+        onQuality: (q) => { log.push('onQuality:' + q); ui.setQuality(q); },
+        onPhoto: () => { log.push('onPhoto'); ui.setPaused(false); ui.hideHUD(); },
+        onRespawn: () => { log.push('onRespawn'); ui.hideDeath(); ui.showHUD(); },
+        onUiClick: () => log.push('uiClick'),
+        onUiMove: () => log.push('uiMove'),
+      };
+      const ui = createUI(handlers);
+      window.__ui = ui;
+      window.__handlers = handlers;
+      window.__setMuted = (m) => { muted = !!m; ui.setMuted(muted); };
+
+      // sample HUD state + scenario helpers used by scripts/dev-ui.mjs
+      const baseState = {
+        hp: 100, maxHp: 100, stamina: 100, maxStamina: 100, flasks: 3, maxFlasks: 3, runes: 0,
+        beacons: 0, beaconsTotal: 3, objective: 'Kindle the three pyres of the Eclipse',
+        areaName: 'The Drowned Courtyard', heading: 0.16,
+        player: { x: 0.4, z: 30.2 },
+        markers: [
+          { bearing: -0.52, kind: 'beacon' },
+          { bearing: 0.64, kind: 'beacon' },
+          { bearing: 0.02, kind: 'altar' },
+        ],
+      };
+      window.__state = { ...baseState };
+      window.__dev = {
+        baseState,
+        setState(patch) { Object.assign(window.__state, patch); ui.updateHUD(window.__state); },
+        title() { ui.hideLoading(); ui.showTitle(); },
+        loading(p = 0.42, label = 'Raising the drowned spires') { ui.hideTitle(); ui.setLoading(p, label); },
+        hud(patch = {}) {
+          ui.hideLoading(); ui.hideTitle(); ui.setPaused(false); ui.hideDeath(); ui.hideEnding();
+          Object.assign(window.__state, patch);
+          ui.updateHUD(window.__state);
+          ui.showHUD();
+        },
+        prompt(text = 'Kindle the Pyre', key = 'E') { ui.setPrompt(text, key); },
+        toast() {
+          ui.showToast({
+            kicker: 'Pyre Kindled',
+            title: "The Pilgrim's Pyre",
+            body: 'Here the first pilgrims burned their names, that the road might remember them.',
+            duration: 6500,
+          });
+        },
+        bossIntro() { ui.hideBoss(); ui.showBossIntro('The Drowned Harmonist', 'Warden of the Drowned Nave'); },
+        boss() {
+          ui.showBoss('The Drowned Harmonist', 940, 1200);
+          ui.updateBoss(940, 1200);
+        },
+        pause() { ui.setPaused(true); },
+        death() { ui.showDeath({ deaths: 4, message: 'Rise, pilgrim.' }); },
+        ending() {
+          ui.showEnding({
+            elapsed: 1547, beacons: 3, beaconsTotal: 3, kills: 27, deaths: 4, runes: 18450,
+          });
+        },
+        reset() {
+          ui.setPrompt(null);
+          ui.hideBoss();
+          ui.clearToasts();
+          ui.hideDeath();
+          ui.hideEnding();
+          ui.hideTitle();
+          ui.setPaused(false);
+          ui.hideHUD();
+          ui.hideLoading();
+        },
+      };
+    </script>
+  </body>
+</html>

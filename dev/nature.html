@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ASHEN VIGIL — Nature / Water Dev Harness</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #05080b; overflow: hidden; }
+      canvas#c { display: block; width: 100vw; height: 100vh; }
+      #hud {
+        position: fixed; left: 10px; top: 8px; z-index: 10; color: #cfe0d6;
+        font: 11px/1.5 ui-monospace, Menlo, monospace; background: rgba(0,0,0,.5);
+        padding: 6px 9px; border-radius: 4px; pointer-events: none; white-space: pre;
+      }
+      #loading {
+        position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+        color: #d9c08a; font: 18px Baskerville, Palatino, serif; letter-spacing: 0.35em;
+        background: #05080b; z-index: 20;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="hud"></div>
+    <div id="loading">FILLING THE MIRROR</div>
+    <script type="module">
+      import * as THREE from 'three';
+      import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+      import { WORLD, QUALITY, LAYERS, getGroundHeight } from '/src/config.js';
+      import { createSky } from '/src/engine/sky.js';
+      import { createLighting } from '/src/engine/lighting.js';
+      import { createPostFX } from '/src/engine/postfx.js';
+      import { createAtmosphere } from '/src/engine/atmosphere.js';
+      import { createTerrain } from '/src/world/terrain.js';
+      import { createWater } from '/src/world/water.js';
+      import { createVegetation } from '/src/world/vegetation.js';
+
+      const params = new URLSearchParams(location.search);
+      const qualityName = params.get('q') || 'high';
+      const q = QUALITY[qualityName] || QUALITY.high;
+      const initialView = params.get('view') || 'start';
+      const debugRefl = params.get('refl') === '1';
+      const useReal = params.get('real') === '1';
+
+      const canvas = document.getElementById('c');
+      const hud = document.getElementById('hud');
+      const renderer = new THREE.WebGLRenderer({
+        canvas, antialias: false, alpha: false, stencil: false, depth: true,
+        powerPreference: 'high-performance', preserveDrawingBuffer: false,
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatio));
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.info.autoReset = false;
+      renderer.setClearColor(0x070b10, 1);
+
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x1a252e, 0.0064);
+      const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 760);
+      camera.layers.enable(1);
+
+      const sky = createSky({ quality: qualityName });
+      scene.add(sky.mesh);
+      sky.buildEnvironment(renderer, scene, 0.58);
+      const lights = createLighting({ scene, quality: qualityName });
+      const postfx = createPostFX({ renderer, scene, camera, quality: qualityName });
+      const atmosphere = createAtmosphere({ scene, quality: qualityName, camera });
+      atmosphere.addStaticLight({ x: 0, y: 16, z: -22.5, color: 0xffa860, intensity: 70, distance: 54, flicker: 0.06, phase: 1.2 });
+
+      // ══════════════════════════════════════════════════════════════════════
+      //  PROXY ARCHITECTURE (dark blocky gothic silhouettes + HDR windows)
+      //  Skipped when ?real=1 — then the real world modules are loaded instead.
+      // ══════════════════════════════════════════════════════════════════════
+      let proxy = null;
+      let fires = [];
+      if (!useReal) {
+      proxy = new THREE.Group();
+      proxy.name = 'ProxyArchitecture';
+      scene.add(proxy);
+
+      const buckets = new Map();
+      const _m4 = new THREE.Matrix4(), _q4 = new THREE.Quaternion(), _e4 = new THREE.Euler(), _v3 = new THREE.Vector3(), _s3 = new THREE.Vector3();
+      function pushGeo(mat, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+        let g = geo.clone();
+        if (g.index) g = g.toNonIndexed();
+        _e4.set(rx, ry, rz, 'YXZ'); _q4.setFromEuler(_e4); _v3.set(x, y, z); _s3.set(sx, sy, sz);
+        _m4.compose(_v3, _q4, _s3); g.applyMatrix4(_m4);
+        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+        if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((g.attributes.position.count) * 2), 2));
+        if (!buckets.has(mat)) buckets.set(mat, []);
+        buckets.get(mat).push(g);
+      }
+      const bx = (mat, cx, cy, cz, w, h, d, ry = 0, rx = 0, rz = 0) => pushGeo(mat, new THREE.BoxGeometry(w, h, d), cx, cy, cz, rx, ry, rz);
+      const cyl = (mat, x, y, z, rT, rB, h, seg = 10, ry = 0, rx = 0, rz = 0) => pushGeo(mat, new THREE.CylinderGeometry(rT, rB, h, seg), x, y, z, rx, ry, rz);
+      const sph = (mat, x, y, z, r, sx = 1, sy = 1, sz = 1) => pushGeo(mat, new THREE.SphereGeometry(r, 12, 9), x, y, z, 0, 0, 0, sx, sy, sz);
+      const cone = (mat, x, y, z, r, h, seg = 4, ry = 0, rx = 0, rz = 0) => pushGeo(mat, new THREE.ConeGeometry(r, h, seg), x, y, z, rx, ry, rz);
+
+      const matWall = new THREE.MeshStandardMaterial({ name: 'ProxyWall', color: 0x2b3238, roughness: 0.84, metalness: 0.02, envMapIntensity: 0.45 });
+      const matTrim = new THREE.MeshStandardMaterial({ name: 'ProxyTrim', color: 0x3c454c, roughness: 0.72, metalness: 0.04, envMapIntensity: 0.55 });
+      const matStatue = new THREE.MeshStandardMaterial({ name: 'ProxyStatue', color: 0x39434a, roughness: 0.62, metalness: 0.03, envMapIntensity: 0.6 });
+      const matRuins = new THREE.MeshStandardMaterial({ name: 'ProxyRuins', color: 0x2e363b, roughness: 0.86, metalness: 0.02, envMapIntensity: 0.4 });
+      const matKnight = new THREE.MeshStandardMaterial({ name: 'ProxyKnight', color: 0x33373c, roughness: 0.38, metalness: 0.85, envMapIntensity: 0.9 });
+      const matGold = new THREE.MeshStandardMaterial({ name: 'ProxyGold', color: 0x8a6a32, roughness: 0.35, metalness: 0.9, envMapIntensity: 1.0 });
+      const matCloth = new THREE.MeshStandardMaterial({ name: 'ProxyCloth', color: 0x3c0d12, roughness: 0.9, side: THREE.DoubleSide });
+
+      // Emissive HDR materials (layer 0 so they mirror in the water!)
+      const mkGlow = (r, g, b) => new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(r, g, b) });
+      const glowWarm = mkGlow(3.1, 1.75, 0.72);
+      const glowGold = mkGlow(3.8, 2.5, 1.15);
+      const glowTeal = mkGlow(0.55, 1.25, 1.45);
+      const glowDeep = mkGlow(2.2, 1.05, 0.38);
+      const glowGroup = new THREE.Group();
+      proxy.add(glowGroup);
+      function glowPlane(mat, x, y, z, w, h, ry = 0, rx = 0) {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+        m.position.set(x, y, z); m.rotation.set(rx, ry, 0, 'YXZ');
+        m.layers.set(0);
+        glowGroup.add(m);
+        return m;
+      }
+
+      // ── Facade wall with a pointed-arch portal opening (z=-22 front face)
+      {
+        const shape = new THREE.Shape();
+        shape.moveTo(-20, 0); shape.lineTo(20, 0); shape.lineTo(20, 33); shape.lineTo(-20, 33); shape.closePath();
+        const hole = new THREE.Path();
+        hole.moveTo(-3.2, 1.9); hole.lineTo(-3.2, 7.5);
+        hole.quadraticCurveTo(-3.05, 10.1, 0, 11.2);
+        hole.quadraticCurveTo(3.05, 10.1, 3.2, 7.5);
+        hole.lineTo(3.2, 1.9); hole.closePath();
+        shape.holes.push(hole);
+        const g = new THREE.ExtrudeGeometry(shape, { depth: 1.6, bevelEnabled: false, curveSegments: 12 });
+        g.translate(0, 0, -23.6);
+        pushGeo(matWall, g);
+        // gable
+        const gs = new THREE.Shape();
+        gs.moveTo(-11.2, 33); gs.lineTo(11.2, 33); gs.lineTo(0, 38.6); gs.closePath();
+        const gg = new THREE.ExtrudeGeometry(gs, { depth: 1.5, bevelEnabled: false });
+        gg.translate(0, 0, -23.6);
+        pushGeo(matWall, gg);
+        // gable trim + cross finial
+        bx(matTrim, 0, 35.2, -21.9, 0.55, 7.2, 0.4);
+        bx(matTrim, 0, 36.4, -21.9, 2.6, 0.42, 0.4);
+        // towers
+        bx(matWall, -15.2, 21, -26.2, 9.2, 42, 8.6);
+        bx(matWall, 15.2, 21, -26.2, 9.2, 42, 8.6);
+        // tower string courses
+        bx(matTrim, -15.2, 22.0, -21.85, 9.8, 0.5, 0.5);
+        bx(matTrim, 15.2, 22.0, -21.85, 9.8, 0.5, 0.5);
+        bx(matTrim, -15.2, 33.5, -21.85, 9.8, 0.55, 0.5);
+        bx(matTrim, 15.2, 33.5, -21.85, 9.8, 0.55, 0.5);
+        // buttress strips on the facade
+        for (const x of [-19.4, -10.9, 10.9, 19.4]) {
+          bx(matWall, x, 16.5, -21.55, 1.5, 33, 0.9);
+          bx(matTrim, x, 33.4, -21.5, 1.9, 0.7, 1.1);
+          cone(matTrim, x, 36.6, -21.5, 0.85, 5.6, 4, Math.PI / 4);
+        }
+        // left ruined tower crown
+        for (const [dx, dy, w, h, d, rz] of [[-2.6, 43.2, 2.0, 2.4, 4.0, 0.08], [0.2, 44.0, 2.2, 3.6, 3.6, -0.05], [2.9, 42.8, 2.4, 1.8, 4.2, 0.22], [-1.4, 44.6, 1.2, 2.4, 1.4, 0.3], [1.7, 45.4, 1.1, 3.2, 1.2, -0.2]]) {
+          bx(matWall, -15.2 + dx, dy, -26.2 + (dx * 0.3), w, h, d, 0, 0, rz);
+        }
+        // right spire + pinnacles
+        cone(matWall, 15.2, 50.0, -26.2, 5.7, 16.2, 4, Math.PI / 4);
+        bx(matTrim, 15.2, 57.9, -26.2, 0.34, 3.2, 0.34);
+        bx(matTrim, 15.2, 58.5, -26.2, 1.5, 0.3, 0.3);
+        for (const [dx, dz] of [[-4.2, 3.6], [4.2, 3.6], [-4.2, -3.6], [4.2, -3.6]]) {
+          cone(matTrim, 15.2 + dx, 43.6, -26.2 + dz, 0.7, 4.4, 4, Math.PI / 4);
+        }
+        // ── nave body behind the facade
+        bx(matWall, 0, 13.0, -49.5, 22.8, 26, 54);
+        bx(matWall, 0, 7.0, -49.5, 23.4, 14, 54);
+        // roof slopes
+        bx(matWall, 5.9, 28.6, -49.5, 13.4, 0.75, 54, 0, 0, 0.41);
+        bx(matWall, -5.9, 28.6, -49.5, 13.4, 0.75, 54, 0, 0, -0.41);
+        // side aisles
+        bx(matWall, -13.3, 6.6, -50, 4.0, 13.2, 52);
+        bx(matWall, 13.3, 6.6, -50, 4.0, 13.2, 52);
+        // flying buttresses + piers
+        for (const z of [-27, -36, -45, -54, -63, -72]) {
+          for (const s of [-1, 1]) {
+            bx(matWall, s * 15.9, 11.0, z, 1.5, 22.0, 1.9);
+            bx(matWall, s * 13.5, 20.6, z, 5.6, 0.8, 1.4, 0, 0, s * 0.62);
+            cone(matTrim, s * 15.9, 24.2, z, 0.75, 4.2, 4, Math.PI / 4);
+          }
+        }
+        // apse
+        cyl(matWall, 0, 14, -79.5, 10.6, 11.4, 28, 16);
+        // interior floor & dark shell (nave walkable floor at 1.9)
+        bx(matWall, 0, 0.85, -49.5, 22.4, 2.1, 54.5);
+        bx(matWall, 0, 13.5, -76.7, 23, 27, 1.2);
+        // inner columns
+        for (const z of WORLD.nave.columnZs) {
+          for (const s of [-1, 1]) {
+            cyl(matTrim, s * 7.2, 11.6, z, 0.56, 0.68, 19.4, 10);
+            bx(matTrim, s * 7.2, 2.2, z, 1.7, 0.7, 1.7);
+            bx(matTrim, s * 7.2, 21.4, z, 1.6, 0.7, 1.6);
+          }
+        }
+        // altar dais & reliquary silhouette
+        bx(matTrim, 0, 2.6, -73.6, 6.6, 1.4, 4.2);
+        bx(matTrim, 0, 5.4, -74.2, 2.2, 4.4, 1.4);
+        cone(matTrim, 0, 8.4, -74.2, 1.4, 2.6, 6, 0, 0, 0);
+      }
+
+      // ── Grand stairs, landing, parapets & side blocks
+      {
+        const S = WORLD.stairs;
+        for (let i = 0; i < S.steps; i++) {
+          const z0 = S.bottomZ - i * ((S.bottomZ - S.topZ) / S.steps);
+          const z1 = S.bottomZ - (i + 1) * ((S.bottomZ - S.topZ) / S.steps);
+          const top = S.bottomY + (i + 1) * ((S.topY - S.bottomY) / S.steps);
+          bx(matWall, 0, (top - 0.4) / 2, (z0 + z1) / 2, S.halfWidth * 2, top + 0.4, Math.abs(z1 - z0) + 0.02);
+        }
+        // landing slab (top y = 1.9)
+        bx(matWall, 0, 0.85, -19.0, 16.4, 2.1, 6.0);
+        // stair side walls & landing parapets (|x| 7.2..8.2)
+        for (const s of [-1, 1]) {
+          bx(matWall, s * 7.7, 1.35, -11.0, 1.0, 3.1, 10.2); // stair side wall top ~2.9
+          bx(matWall, s * 7.7, 1.1, -19.0, 1.0, 4.4, 6.0); // landing parapet face to y 3.3
+          bx(matTrim, s * 7.7, 3.35, -19.0, 1.25, 0.22, 6.25);
+          bx(matTrim, s * 7.7, 2.95, -11.0, 1.2, 0.2, 10.2);
+          // solid side blocks beyond |x| 8.2
+          bx(matWall, s * 9.6, 1.3, -15.2, 2.6, 3.6, 13.6);
+          bx(matTrim, s * 9.6, 3.16, -15.2, 2.8, 0.26, 13.8);
+          // block pedestals for the guardian statues
+          bx(matWall, s * 12.6, 1.0, -11.8, 5.0, 3.4, 5.0);
+          bx(matTrim, s * 12.6, 2.82, -11.8, 5.5, 0.34, 5.5);
+        }
+      }
+
+      // ── Rose window + lancets (HDR emissive, layer 0)
+      {
+        const roseY = WORLD.facade.rose.y;
+        glowPlane(glowGold, 0, roseY, -21.9, 9.6, 9.6).geometry = new THREE.CircleGeometry(4.95, 48);
+        // tracery
+        const ringGeo = new THREE.TorusGeometry(5.35, 0.36, 8, 44);
+        pushGeo(matTrim, ringGeo, 0, roseY, -21.78);
+        pushGeo(matTrim, new THREE.TorusGeometry(2.2, 0.22, 8, 32), 0, roseY, -21.74);
+        pushGeo(matTrim, new THREE.TorusGeometry(3.85, 0.16, 8, 36), 0, roseY, -21.76);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          if (i % 2 === 0) bx(matTrim, Math.cos(a) * 2.75, roseY + Math.sin(a) * 2.75, -21.76, 0.26, 4.4, 0.28, 0, 0, a - Math.PI / 2);
+          else bx(matTrim, Math.cos(a) * 3.1, roseY + Math.sin(a) * 3.1, -21.76, 0.16, 2.4, 0.24, 0, 0, a - Math.PI / 2);
+        }
+        // gable lancets
+        for (const x of [-7.4, -5.2, 5.2, 7.4]) {
+          glowPlane(x < 0 ? glowDeep : glowWarm, x, 24.0, -21.93, 1.25, 7.0);
+          glowPlane(glowTeal, x * 0.93, 15.2, -21.93, 1.1, 5.4);
+        }
+        // tower lancets
+        for (const s of [-1, 1]) {
+          glowPlane(glowWarm, s * 12.3, 17.0, -21.94, 1.45, 7.6);
+          glowPlane(glowTeal, s * 18.0, 17.0, -21.94, 1.45, 7.6);
+          glowPlane(glowGold, s * 12.3, 28.2, -21.94, 1.35, 6.8);
+          glowPlane(glowDeep, s * 18.0, 28.2, -21.94, 1.35, 6.8);
+          glowPlane(glowTeal, s * 15.2, 37.6, -21.94, 1.2, 4.4);
+        }
+        // doorway / nave glow seen through the open portal
+        glowPlane(glowWarm, 0, 6.4, -31.0, 7.0, 9.4);
+        glowPlane(glowGold, 0, 6.8, -80.3, 6.0, 9.0);
+        glowPlane(glowDeep, -3.0, 6.0, -80.2, 2.6, 8.2);
+        glowPlane(glowDeep, 3.0, 6.0, -80.2, 2.6, 8.2);
+        // clerestory glow on the nave side
+        for (const z of [-30, -39, -48, -57, -66]) {
+          for (const s of [-1, 1]) glowPlane(glowDeep, s * 15.42, 17.2, z, 4.4, 2.2, s * Math.PI / 2);
+        }
+      }
+
+      // ── Proxy statues
+      {
+        // guardian knights on drowned plinths
+        for (const s of [-1, 1]) {
+          const gx = s * 12.6, gz = -11.8, base = 2.9;
+          cyl(matStatue, gx, base + 2.2, gz, 1.25, 1.65, 4.4, 10);
+          bx(matStatue, gx, base + 4.9, gz, 2.6, 1.0, 1.5);
+          sph(matStatue, gx, base + 7.1, gz, 0.82, 0.95, 1.15, 0.95);
+          cone(matStatue, gx, base + 7.7, gz, 0.72, 1.5, 8);
+          // shoulders / arms
+          sph(matStatue, gx - 1.25 * s, base + 5.6, gz, 0.62, 1.1, 1.0, 1.2);
+          sph(matStatue, gx + 1.25 * s, base + 5.6, gz, 0.62, 1.1, 1.0, 1.2);
+          cyl(matStatue, gx - 1.35 * s, base + 4.0, gz + 0.25, 0.42, 0.55, 2.9, 8);
+          cyl(matStatue, gx + 1.35 * s, base + 4.0, gz + 0.25, 0.42, 0.55, 2.9, 8);
+          // greatsword point-down
+          bx(matStatue, gx, base + 2.9, gz + 1.0, 0.38, 5.4, 0.16);
+          bx(matStatue, gx, base + 5.55, gz + 1.0, 2.0, 0.3, 0.28);
+          cone(matStatue, gx, base + 0.2, gz + 1.0, 0.3, 0.6, 4, 0, Math.PI, 0);
+          // crown-ish points
+          for (const dx of [-0.42, 0, 0.42]) cone(matStatue, gx + dx, base + 8.3, gz, 0.16, 0.65, 4);
+        }
+        // weeping saint (tall, veiled, halo)
+        {
+          const sx = -20.2, sz = 11.6;
+          cyl(matStatue, sx, 0.35, sz, 3.1, 3.5, 1.8, 14);
+          cyl(matStatue, sx, 3.0, sz, 1.6, 2.5, 4.6, 12);
+          cyl(matStatue, sx, 7.6, sz, 1.15, 1.75, 5.2, 12);
+          sph(matStatue, sx, 11.4, sz, 0.95, 0.9, 1.2, 0.9);
+          cone(matStatue, sx, 12.4, sz, 0.8, 2.4, 8);
+          // veil drape
+          cyl(matStatue, sx, 10.0, sz - 0.35, 1.2, 1.55, 4.0, 10, 0, 0.1, 0);
+          // halo
+          pushGeo(matTrim, new THREE.TorusGeometry(2.15, 0.16, 8, 32), sx, 13.2, sz - 0.5);
+          for (let i = 0; i < 9; i++) {
+            const a = (i / 9) * Math.PI * 2;
+            cone(matTrim, sx + Math.cos(a) * 2.3, 13.2 + Math.sin(a) * 2.3, sz - 0.5, 0.13, 1.1, 4, 0, 0, a - Math.PI / 2);
+          }
+          // cradled lantern / clasped hands
+          sph(matStatue, sx - 1.0, 8.2, sz + 1.2, 0.5, 1.0, 1.1, 1.2);
+          sph(matStatue, sx + 1.0, 8.2, sz + 1.2, 0.5, 1.0, 1.1, 1.2);
+          // leaning broken arm
+          cyl(matStatue, sx + 2.1, 8.8, sz + 0.6, 0.34, 0.5, 3.6, 8, 0, 0, -0.6);
+        }
+        // broken colossus: half-drowned head + reaching hand
+        {
+          const bx0 = 20.6, bz0 = 16.8;
+          cyl(matStatue, bx0, 0.2, bz0, 2.9, 3.3, 1.6, 14);
+          sph(matStatue, bx0 - 0.3, 2.9, bz0 + 0.2, 2.15, 1.12, 1.0, 1.0);
+          sph(matStatue, bx0 + 0.5, 2.2, bz0 + 2.1, 0.95, 1.1, 0.9, 1.0); // nose/brow hint
+          // reaching hand
+          cyl(matStatue, bx0 + 2.1, 2.4, bz0 - 1.2, 0.62, 0.85, 5.2, 10, 0, 0, -0.42);
+          for (let f = 0; f < 4; f++) {
+            const a = -0.7 + f * 0.42;
+            cyl(matStatue, bx0 + 2.1 + 1.6 + f * 0.36, 5.2 + f * 0.1, bz0 - 1.2 + Math.sin(a) * 0.55, 0.12, 0.17, 1.7, 6, 0, 0, -0.3 - f * 0.06);
+          }
+        }
+      }
+
+      // ── Proxy ruins / graveyard / braziers / beacons
+      {
+        // left arcade (x≈-26.8, z 0..27, h 8.5)
+        for (const z of [0.7, 5.2, 9.7, 14.2, 18.7, 23.2, 26.2]) {
+          bx(matRuins, -26.8, 4.25, z, 1.15, 8.5, 1.15);
+          bx(matRuins, -26.8, 8.7, z, 1.5, 0.5, 1.5);
+          bx(matRuins, -26.8, 0.5, z, 1.5, 1.0, 1.5);
+        }
+        bx(matRuins, -26.8, 8.2, 4.2, 1.0, 1.3, 5.4);
+        bx(matRuins, -26.8, 8.1, 13.4, 1.0, 1.2, 5.4);
+        bx(matRuins, -26.8, 8.25, 19.4, 1.0, 1.4, 4.6);
+        bx(matRuins, -26.8, 7.4, 24.8, 1.0, 2.0, 3.2, 0, 0, 0.1);
+        // right broken wall (x≈27.2, z -4..19, h 7)
+        for (const [z, h, w] of [[-2.6, 6.8, 2.8], [0.6, 7.0, 3.4], [4.3, 6.2, 3.6], [8.2, 6.9, 3.8], [12.2, 5.4, 3.8], [16.2, 6.4, 4.2]]) {
+          bx(matRuins, 27.2, h / 2, z, 1.2, h, w);
+        }
+        bx(matRuins, 27.2, 7.0, 4.8, 1.45, 0.5, 9.5);
+        // graveyard headstones & sarcophagi (x 17.5..26.5, z -4.5..12)
+        const gr = (() => { let a = 0x9e3779b1; return () => { a = Math.imul(a ^ (a >>> 15), 2246822519); a = Math.imul(a ^ (a >>> 13), 3266489917); return ((a ^ (a >>> 16)) >>> 0) / 4294967296; }; })();
+        for (let i = 0; i < 16; i++) {
+          const x = 18.3 + gr() * 7.4, z = -3.8 + gr() * 14.8;
+          const h = 0.8 + gr() * 0.8;
+          const tilt = (gr() - 0.5) * 0.34;
+          bx(matRuins, x, h / 2 - 0.05, z, 0.62, h, 0.18, gr() * 0.6, 0, tilt);
+          cyl(matRuins, x + Math.sin(tilt) * h * 0.4, h - 0.05, z, 0.31, 0.31, 0.18, 10, gr() * 0.6, Math.PI / 2, 0);
+        }
+        bx(matRuins, 22.0, 0.35, 14.8, 2.6, 0.7, 1.1, 0.3);
+        bx(matRuins, -18.2, 0.5, 34.6, 3.2, 1.1, 1.6, 0.5);
+        // beacon pedestals
+        for (const b of WORLD.beacons) {
+          if (b.id === 'altar') continue;
+          cyl(matTrim, b.x, 0.25, b.z, 0.95, 1.2, 1.35, 10);
+          cyl(matTrim, b.x, 1.0, b.z, 0.72, 0.95, 0.34, 10);
+          cone(matTrim, b.x, 1.35, b.z, 0.55, 0.5, 8);
+        }
+        // braziers at fire anchors
+        for (const a of WORLD.fireAnchors) {
+          cyl(matTrim, a.x, a.y - 1.0, a.z, 0.12, 0.2, 1.9, 8);
+          cone(matTrim, a.x, a.y - 0.14, a.z, 0.52, 0.42, 10);
+        }
+      }
+
+      // ── Proxy knight (dark armour + oxblood cape + greatsword) on the causeway
+      {
+        const kx = 0, ky = 0.14, kz = 38.0;
+        // legs
+        cyl(matKnight, kx - 0.19, ky + 0.48, kz, 0.13, 0.16, 0.96, 8);
+        cyl(matKnight, kx + 0.19, ky + 0.48, kz, 0.13, 0.16, 0.96, 8);
+        // torso
+        pushGeo(matKnight, new THREE.CapsuleGeometry(0.34, 0.52, 6, 12), kx, ky + 1.18, kz, 0, 0, 0, 1, 1.1, 0.8);
+        // pauldrons
+        sph(matKnight, kx - 0.48, ky + 1.52, kz, 0.24, 1.15, 0.9, 1.1);
+        sph(matKnight, kx + 0.48, ky + 1.52, kz, 0.24, 1.15, 0.9, 1.1);
+        for (const s of [-1, 1]) {
+          cyl(matKnight, kx + s * 0.56, ky + 1.05, kz - 0.02, 0.1, 0.13, 0.78, 8);
+          sph(matKnight, kx + s * 0.58, ky + 0.64, kz - 0.02, 0.12, 1, 1, 1);
+          bx(matGold, kx + s * 0.56, ky + 1.4, kz - 0.02, 0.24, 0.06, 0.24);
+        }
+        // helm + crown crest
+        sph(matKnight, kx, ky + 1.78, kz, 0.23, 0.95, 1.08, 1.0);
+        bx(matKnight, kx, ky + 1.79, kz - 0.16, 0.3, 0.08, 0.2);
+        for (const dx of [-0.18, 0, 0.18]) cone(matGold, kx + dx, ky + 2.02, kz, 0.05, 0.34, 4);
+        // greatsword in right hand, point down-ish
+        bx(matKnight, kx + 0.74, ky + 0.62, kz - 0.12, 0.09, 1.85, 0.035, 0, 0.2, 0.06);
+        bx(matGold, kx + 0.78, ky + 1.52, kz - 0.12, 0.52, 0.07, 0.08, 0, 0.2, 0.06);
+        bx(matKnight, kx + 0.78, ky + 1.72, kz - 0.12, 0.07, 0.4, 0.05, 0, 0.2, 0.06);
+        // cape: bent plane from shoulders down to calves
+        const cg = new THREE.PlaneGeometry(1.15, 1.55, 5, 8);
+        const cp = cg.attributes.position;
+        for (let i = 0; i < cp.count; i++) {
+          const x = cp.getX(i), y = cp.getY(i);
+          const t = (0.775 - y) / 1.55; // 0 at shoulders
+          cp.setZ(i, -0.1 - t * 0.55 - Math.abs(x) * 0.22 + Math.sin(t * 4 + x * 3) * 0.05);
+          cp.setX(i, x * (0.72 + t * 0.48));
+        }
+        cg.computeVertexNormals();
+        pushGeo(matCloth, cg, kx, ky + 1.18, kz + 0.2, 0.12, 0, 0);
+      }
+
+      // finalize merged proxy meshes
+      for (const [mat, geos] of buckets) {
+        const merged = mergeGeometries(geos, false);
+        const mesh = new THREE.Mesh(merged, mat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.layers.set(0);
+        mesh.frustumCulled = false;
+        proxy.add(mesh);
+      }
+      buckets.clear();
+
+      // Fires & practical lights
+      for (const a of WORLD.fireAnchors) {
+        atmosphere.addFire({ x: a.x, y: a.y, z: a.z, scale: a.scale ?? 1, color: a.color ?? 0xff9a4a, intensity: (a.intensity ?? 1) * 68, distance: 22, lit: true });
+      }
+      for (const b of WORLD.beacons) {
+        if (b.id === 'altar') continue;
+        atmosphere.addFire({ x: b.x, y: b.y + 0.2, z: b.z, scale: 1.25, color: 0xff9a48, intensity: 88, distance: 24, lit: true });
+      }
+      atmosphere.addStaticLight({ x: 0, y: 8.5, z: -27.0, color: 0xffa050, intensity: 150, distance: 44, flicker: 0.1, phase: 0.4 });
+      atmosphere.addStaticLight({ x: 0, y: 8.0, z: -62.0, color: 0xffb060, intensity: 90, distance: 40, flicker: 0.08, phase: 1.7 });
+
+      } // end !useReal proxy build
+
+      // ══════════════════════════════════════════════════════════════════════
+      //  REAL WORLD MODULES (?real=1): cathedral, statues, props as available
+      // ══════════════════════════════════════════════════════════════════════
+      async function loadRealWorld() {
+        const list = [
+          ['/src/world/cathedral.js', 'createCathedral'],
+          ['/src/world/statues.js', 'createStatues'],
+          ['/src/world/props.js', 'createProps'],
+        ];
+        let fireAnchors = WORLD.fireAnchors.slice();
+        for (const [path, fn] of list) {
+          try {
+            const mod = await import(/* @vite-ignore */ path);
+            if (!mod[fn]) continue;
+            const w = mod[fn]({ quality: qualityName });
+            if (w.group) scene.add(w.group);
+            if (w.fireAnchors?.length) {
+              for (const a of w.fireAnchors) {
+                if (!fireAnchors.some((f) => Math.hypot(f.x - a.x, f.z - a.z) < 1.8)) fireAnchors.push(a);
+              }
+            }
+            if (w.lights?.length) {
+              for (const l of w.lights) {
+                if (l.type === 'point' || l.intensity !== undefined) {
+                  atmosphere.addStaticLight({ x: l.x, y: l.y, z: l.z, color: l.color ?? 0xffb060, intensity: l.intensity ?? 35, distance: l.distance ?? 18, flicker: l.flicker ?? 0.1, phase: Math.random() * 9 });
+                }
+              }
+            }
+          } catch (e) { console.error('[real]', path, e); }
+        }
+        for (const a of fireAnchors) {
+          fires.push(atmosphere.addFire({ x: a.x, y: a.y, z: a.z, scale: a.scale ?? 1, color: a.color ?? 0xff9a4a, intensity: (a.intensity ?? 1) * 68, distance: 22, lit: true }));
+        }
+        atmosphere.addStaticLight({ x: 0, y: 8.5, z: -27.0, color: 0xffa050, intensity: 150, distance: 44, flicker: 0.1, phase: 0.4 });
+        atmosphere.addStaticLight({ x: 0, y: 8.0, z: -62.0, color: 0xffb060, intensity: 90, distance: 40, flicker: 0.08, phase: 1.7 });
+      }
+      if (useReal) {
+        try { await loadRealWorld(); } catch (e) { console.error('[real] failed', e); }
+      }
+
+      // ══════════════════════════════════════════════════════════════════════
+      //  NATURE MODULES
+      // ══════════════════════════════════════════════════════════════════════
+      const terrain = createTerrain({ quality: qualityName });
+      scene.add(terrain.group);
+      const water = createWater({ quality: qualityName, renderer });
+      scene.add(water.group);
+      water.setSun(lights.keyDir, 0xffb472);
+      water.setRain(0.4);
+      const vegetation = createVegetation({ quality: qualityName });
+      scene.add(vegetation.group);
+
+      const allColliders = [...terrain.colliders, ...vegetation.colliders];
+
+      // ── Camera views (player-rig-like start + inspection angles)
+      const VIEWS = {
+        start: { pos: [0.0, 2.98, 43.67], target: [0.0, 3.1, 36.0], fov: 60 },
+        title: { pos: [1.5, 3.2, 44.8], target: [0.0, 9.2, -22.0], fov: 60 },
+        water: { pos: [6.9, 1.35, 29.6], target: [-1.6, 2.6, 4.0], fov: 58 },
+        water2: { pos: [-7.6, 1.55, 32.2], target: [1.6, 2.4, 2.0], fov: 58 },
+        causeway: { pos: [1.0, 1.32, 27.0], target: [0.3, 0.4, 13.0], fov: 55 },
+        tree: { pos: [-12.6, 3.4, 34.6], target: [-24.6, 5.0, 25.4], fov: 55 },
+        facade: { pos: [-4.6, 5.4, -1.8], target: [-13.5, 11.5, -22.0], fov: 58 },
+        portal: { pos: [0.0, 4.2, -8.6], target: [0.0, 8.6, -22.0], fov: 58 },
+        knight: { pos: [6.6, 2.15, 39.8], target: [0.5, 1.45, 34.6], fov: 55 },
+        back: { pos: [0.8, 3.0, 21.5], target: [0.0, 2.6, 46.0], fov: 58 },
+        arcade: { pos: [-11.5, 3.0, 20.0], target: [-26.8, 4.6, 11.5], fov: 56 },
+        top: { pos: [0.0, 27.0, 36.0], target: [0.0, 0.0, 12.0], fov: 55 },
+        refl: { pos: [0.0, 2.98, 43.67], target: [0.0, 3.1, 36.0], fov: 60 },
+      };
+
+      const state = {
+        view: initialView,
+        time: 0,
+        elapsed: 0,
+        rippleClock: 0,
+        rippleIdx: 0,
+        viewRipples: [],
+        reflectionDebug: debugRefl || initialView === 'refl',
+        showHud: params.get('debug') === '1',
+      };
+      hud.style.display = state.showHud ? 'block' : 'none';
+
+      function setView(name) {
+        const v = VIEWS[name] || VIEWS.start;
+        state.view = name;
+        state.reflectionDebug = debugRefl || name === 'refl';
+        camera.fov = v.fov || 60;
+        camera.position.set(...v.pos);
+        camera.lookAt(new THREE.Vector3(...v.target));
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld();
+        // ripple showreel for water-facing views
+        const R = {
+          water: [[2.2, 29.2, 1.15], [4.8, 24.4, 0.85], [-2.6, 26.2, 0.95], [0.6, 33.8, 0.7]],
+          water2: [[-2.5, 27.6, 1.0], [3.2, 22.4, 0.85], [7.2, 29.8, 0.9]],
+          causeway: [[3.55, 24.6, 1.0], [3.9, 20.6, 0.75], [-3.5, 22.0, 0.8]],
+          knight: [[3.3, 37.5, 1.05], [4.7, 35.9, 0.8], [2.6, 33.8, 0.6]],
+          tree: [[-20.4, 31.2, 0.95], [-17.2, 25.8, 0.8]],
+          back: [[3.2, 41.6, 0.85], [-2.8, 33.4, 0.7]],
+          top: [[2.4, 29.0, 1.1], [-4.0, 36.0, 1.0], [6.8, 21.0, 0.9]],
+        };
+        state.viewRipples = R[name] || [];
+        state.rippleIdx = 0;
+        state.rippleClock = 0.55;
+      }
+
+      if (params.get('hud') === '1') { state.showHud = true; hud.style.display = 'block'; }
+
+      // ── Reflection debug blit
+      const dbgScene = new THREE.Scene();
+      const dbgCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      const dbgMat = new THREE.ShaderMaterial({
+        uniforms: { tRefl: { value: water.reflectionRT.texture } },
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: 'varying vec2 vUv; uniform sampler2D tRefl; void main(){ vec3 c = texture2D(tRefl, vUv).rgb; c = c / (1.0 + c); gl_FragColor = vec4(pow(c, vec3(0.4545)), 1.0); }',
+        depthTest: false, depthWrite: false,
+      });
+      const dbgQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), dbgMat);
+      dbgQuad.frustumCulled = false;
+      dbgScene.add(dbgQuad);
+
+      // ── Resize
+      function onResize() {
+        const w = window.innerWidth, h = window.innerHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+        postfx.setSize(w, h);
+        water.resize(w / h);
+      }
+      window.addEventListener('resize', onResize);
+
+      // ── Stats
+      function getStats() {
+        const parts = [];
+        const collect = (g, tag) => g?.traverse?.((o) => {
+          if (o.isMesh) {
+            const tri = (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+            parts.push({ tag, name: o.name || o.type, tris: Math.round(tri * (o.isInstancedMesh ? o.count : 1)), inst: o.isInstancedMesh ? o.count : 1 });
+          }
+        });
+        collect(vegetation.group, 'veg');
+        collect(terrain.group, 'terrain');
+        if (proxy) collect(proxy, 'proxy');
+        const vegTris = parts.filter((p) => p.tag === 'veg').reduce((a, b) => a + b.tris, 0);
+        const terTris = parts.filter((p) => p.tag === 'terrain').reduce((a, b) => a + b.tris, 0);
+        return {
+          view: state.view,
+          fps: Math.round(fps),
+          water: {
+            rt: [water.reflectionRT.width, water.reflectionRT.height],
+            ms: +water.stats.reflectionMs.toFixed(2),
+          },
+          veg: vegetation.stats,
+          vegTris,
+          terrainTris: terTris,
+          parts,
+          info: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
+          colliders: { terrain: terrain.colliders.length, veg: vegetation.colliders.length, total: allColliders.length },
+        };
+      }
+      window.__NATURE = {
+        ready: false, setView, getStats, state, camera, scene, renderer, water, terrain, vegetation, lights, sky, postfx, atmosphere,
+        setReflectionDebug(v) { state.reflectionDebug = !!v; },
+      };
+
+      // ── Init
+      setView(initialView);
+      sky.update(0, 0, camera);
+      postfx.setFadeImmediate(0);
+      renderer.shadowMap.needsUpdate = true;
+
+      let last = performance.now();
+      let elapsed = 0;
+      let fps = 60, fpsAcc = 0, fpsN = 0;
+      const clockStart = performance.now();
+      function frame(now) {
+        requestAnimationFrame(frame);
+        const rawDt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        const dt = Math.max(0.0001, rawDt);
+        elapsed = (now - clockStart) / 1000;
+        state.elapsed = elapsed;
+
+        // ripple showreel
+        if (state.viewRipples.length) {
+          state.rippleClock -= dt;
+          if (state.rippleClock <= 0) {
+            const rp = state.viewRipples[state.rippleIdx % state.viewRipples.length];
+            water.addRipple(rp[0], rp[1], rp[2]);
+            state.rippleIdx++;
+            state.rippleClock = 1.15;
+          }
+        }
+
+        lights.update(dt, elapsed, 0);
+        postfx.setInside(0);
+        scene.fog.density = 0.0064;
+        atmosphere.update(dt, elapsed, camera);
+        sky.update(dt, elapsed, camera);
+        terrain.update(dt, elapsed);
+        vegetation.update(dt, elapsed);
+
+        renderer.shadowMap.needsUpdate = true;
+        water.update(dt, elapsed, camera, renderer, scene);
+        postfx.setLightSources(atmosphere.fogLights);
+        postfx.update(dt, elapsed);
+        renderer.info.reset();
+        postfx.render(dt);
+
+        if (state.reflectionDebug) {
+          renderer.setRenderTarget(null);
+          renderer.render(dbgScene, dbgCam);
+        }
+
+        fpsAcc += rawDt; fpsN++;
+        if (fpsAcc >= 0.5) {
+          fps = fpsN / fpsAcc;
+          fpsAcc = 0; fpsN = 0;
+          if (state.showHud) {
+            const inf = renderer.info.render;
+            hud.textContent = `${fps.toFixed(0)} fps · ${inf.calls} calls · ${(inf.triangles / 1000).toFixed(0)}k tris\nview ${state.view} · refl ${water.reflectionRT.width}x${water.reflectionRT.height} · ${water.stats.reflectionMs.toFixed(1)}ms\nwater rt + scene · q ${qualityName}`;
+          }
+        }
+      }
+      requestAnimationFrame(frame);
+
+      // Ready after a few frames
+      let readyFrames = 0;
+      requestAnimationFrame(function waitReady() {
+        readyFrames++;
+        if (readyFrames > 3) {
+          window.__NATURE.ready = true;
+          window.__READY = true;
+          document.getElementById('loading').style.display = 'none';
+          return;
+        }
+        requestAnimationFrame(waitReady);
+      });
+    </script>
+  </body>
+</html>

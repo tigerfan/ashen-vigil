@@ -1,0 +1,978 @@
+{
+  "ok": true,
+  "totalSeconds": 48,
+  "steps": 2706,
+  "checks": [
+    {
+      "name": "5 enemies (4 penitents + boss)",
+      "ok": true,
+      "info": "5"
+    },
+    {
+      "name": "boss present",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "all dormant at start",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "no aggro markers at start",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "lock target null at start",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "still dormant while player far",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "no damage while idle",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "west penitent wakes within 9m",
+      "ok": true,
+      "info": "waking dist=3.52"
+    },
+    {
+      "name": "onEnemyWake fired for west",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "east penitent still dormant",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "lock target = aggroed penitent",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "west finishes rise and engages",
+      "ok": true,
+      "info": "combat"
+    },
+    {
+      "name": "aggro marker present",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "east penitent wakes when approached",
+      "ok": true,
+      "info": "waking dist=8.71"
+    },
+    {
+      "name": "east finishes rise",
+      "ok": true,
+      "info": "combat"
+    },
+    {
+      "name": "penitent telegraphs before hitting (saw attack state)",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "penitent strike calls onPlayerDamage",
+      "ok": true,
+      "info": "16"
+    },
+    {
+      "name": "penitent damage in [14,20]",
+      "ok": true,
+      "info": "16"
+    },
+    {
+      "name": "penitent damage payload has source + coordinates",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "dodge window exercised on a windup",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "no damage event during i-frames",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "combo 3 hits on target for 26/32/48",
+      "ok": true,
+      "info": "26,32,48"
+    },
+    {
+      "name": "same-index duplicate swing is deduped",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "target died to the 3-hit combo",
+      "ok": true,
+      "info": "hp=0"
+    },
+    {
+      "name": "onEnemyHit fired per hit",
+      "ok": true,
+      "info": "4"
+    },
+    {
+      "name": "onEnemyDeath fired with 220 runes",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "dead target state dying",
+      "ok": true,
+      "info": "dying"
+    },
+    {
+      "name": "marker reports dead",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "dissolve in progress & still visible",
+      "ok": true,
+      "info": "d=0.25"
+    },
+    {
+      "name": "target fully dissolved & hidden",
+      "ok": true,
+      "info": "dead vis=false"
+    },
+    {
+      "name": "no lock onto dead target",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "second court penitent killed",
+      "ok": true,
+      "info": "hp=0 swings=1"
+    },
+    {
+      "name": "nave enemies dormant until approached",
+      "ok": true,
+      "info": "waking"
+    },
+    {
+      "name": "nave penitent windup dodged with i-frames",
+      "ok": true,
+      "info": "dodged=true newDmg=0"
+    },
+    {
+      "name": "nave penitent 1 killed",
+      "ok": true,
+      "info": "hp=0 swings=3"
+    },
+    {
+      "name": "nave penitent 2 wakes",
+      "ok": true,
+      "info": "waking dist=2.20"
+    },
+    {
+      "name": "boss still dormant before z < -46",
+      "ok": true,
+      "info": "dormant pz=-43.60"
+    },
+    {
+      "name": "nave penitent 2 killed",
+      "ok": true,
+      "info": "hp=0 swings=3"
+    },
+    {
+      "name": "boss triggers intro at z < -46",
+      "ok": true,
+      "info": "intro pz=-47.4"
+    },
+    {
+      "name": "onBossIntro fired with name + subtitle",
+      "ok": true,
+      "info": "{\"t\":16.733,\"name\":\"The Drowned Warden\",\"subtitle\":\"Keeper of the Drowned Oath\"}"
+    },
+    {
+      "name": "onBossHealth visible:true fired",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "lock prefers boss when awake",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "boss marker shown with isBoss flag",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "boss intro completes into combat",
+      "ok": true,
+      "info": "combat"
+    },
+    {
+      "name": "boss dealt no damage during intro",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "slam connects in the ring",
+      "ok": true,
+      "info": "[32]"
+    },
+    {
+      "name": "slam damage = 32 heavy",
+      "ok": true,
+      "info": "32/true"
+    },
+    {
+      "name": "sweep connects in the arc",
+      "ok": true,
+      "info": "[24]"
+    },
+    {
+      "name": "sweep damage = 24 heavy",
+      "ok": true,
+      "info": "24/true"
+    },
+    {
+      "name": "lunge connects in the lane",
+      "ok": true,
+      "info": "[28]"
+    },
+    {
+      "name": "lunge damage = 28 heavy",
+      "ok": true,
+      "info": "28/true"
+    },
+    {
+      "name": "heavy hit on boss: 48 x 0.9 = 43 damage",
+      "ok": true,
+      "info": "43 hp=377"
+    },
+    {
+      "name": "light hit on boss: 26 x 0.9 = 23 damage",
+      "ok": true,
+      "info": "23"
+    },
+    {
+      "name": "boss poise breaks into stagger",
+      "ok": true,
+      "info": "state=stagger"
+    },
+    {
+      "name": "boss recovers from stagger",
+      "ok": true,
+      "info": "combat"
+    },
+    {
+      "name": "onBossHealth updated on hits",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "below 50% HP triggers phaseShift",
+      "ok": true,
+      "info": "phaseShift hp=201"
+    },
+    {
+      "name": "boss enters phase 2",
+      "ok": true,
+      "info": "phase=2 state=combat"
+    },
+    {
+      "name": "phase 2 rage fully ramped",
+      "ok": true,
+      "info": "1"
+    },
+    {
+      "name": "phase shift occurred",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "spectral wave spawns 3 crescents",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "wave connects in the lane",
+      "ok": true,
+      "info": "[22]"
+    },
+    {
+      "name": "wave damage = 22 non-heavy",
+      "ok": true,
+      "info": "22/false"
+    },
+    {
+      "name": "no damage fired while invulnerable (wave test)",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "phase-2 sweep chains into reverse sweep",
+      "ok": true,
+      "info": "sweep,sweepBack"
+    },
+    {
+      "name": "i-framed double sweep deals no damage",
+      "ok": true,
+      "info": "0"
+    },
+    {
+      "name": "double slam lands first hit",
+      "ok": true,
+      "info": "[28]"
+    },
+    {
+      "name": "double slam damage = 28 heavy",
+      "ok": true,
+      "info": "28/true"
+    },
+    {
+      "name": "no damage events while player is dead",
+      "ok": true,
+      "info": "0 events"
+    },
+    {
+      "name": "boss killed by player attacks",
+      "ok": true,
+      "info": "hp=0 swings=3"
+    },
+    {
+      "name": "onEnemyDeath fired for boss",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "onBossDefeated NOT fired at death start",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "boss state dying",
+      "ok": true,
+      "info": "dying"
+    },
+    {
+      "name": "onBossDefeated still waiting mid-dissolve (0.5s)",
+      "ok": true,
+      "info": "0"
+    },
+    {
+      "name": "onBossDefeated fires after dissolve starts",
+      "ok": true,
+      "info": "1"
+    },
+    {
+      "name": "onBossHealth visible:false fired",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "dead boss not a lock target",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "boss fully dissolved & hidden",
+      "ok": true,
+      "info": "dead vis=false"
+    },
+    {
+      "name": "boss dissolve complete",
+      "ok": true,
+      "info": "1"
+    },
+    {
+      "name": "reset revives all enemies",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "reset returns enemies to homes",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "reset hides boss bar",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "reset clears lock target",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "reset restores boss phase 1 + visible",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "enemies can wake again after reset",
+      "ok": true,
+      "info": "waking"
+    },
+    {
+      "name": "wake cycle completes after reset",
+      "ok": true,
+      "info": "combat"
+    },
+    {
+      "name": "lock target works after reset",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "no NaN / out-of-bounds / invariant failures",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "all damage events fired live & vulnerable",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "damage only from expected sources",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "boss reached phase 2",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "boss used slam, sweep, lunge, wave, double slam, sweepBack",
+      "ok": true,
+      "info": "slam,sweep,lunge,wave,sweepBack,slamFast"
+    }
+  ],
+  "failures": [],
+  "errors": [],
+  "damageEvents": [
+    {
+      "t": 4.15,
+      "amount": 16,
+      "heavy": false,
+      "x": -3.951134804145451,
+      "z": 12.491543430945198,
+      "source": "penitent-court-west",
+      "invulnerable": false,
+      "alive": true
+    },
+    {
+      "t": 6.817,
+      "amount": 16,
+      "heavy": false,
+      "x": -0.0866951583299111,
+      "z": 11.944990823248556,
+      "source": "penitent-court-east",
+      "invulnerable": false,
+      "alive": true
+    },
+    {
+      "t": 7.533,
+      "amount": 14,
+      "heavy": false,
+      "x": -0.46269004441783385,
+      "z": 12.000016686583265,
+      "source": "penitent-court-east",
+      "invulnerable": false,
+      "alive": true
+    },
+    {
+      "t": 9.783,
+      "amount": 20,
+      "heavy": true,
+      "x": -1.1065625066857074,
+      "z": 11.879877312171613,
+      "source": "penitent-court-east",
+      "invulnerable": false,
+      "alive": true
+    },
+    {
+      "t": 13.333,
+      "amount": 16,
+      "heavy": false,
+      "x": 3.7393240485616084,
+      "z": -34.79138962559466,
+      "source": "penitent-nave-west",
+      "invulnerable": false,
+      "alive": true
+    },
+    {
+      "t": 21.683,
+      "amount": 32,
+      "heavy": true,
+      "x": -0.02045318568402958,
+      "z": -56.629972743840966,
+      "source": "warden",
+      "invulnerable": false,
+      "alive": true
+    },
+    {
+      "t": 23.35,
+      "amount": 24,
+      "heavy": true,
+      "x": -0.01787372972955615,
+      "z": -56.229981060918696,
+      "source": "warden",
+      "invulnerable": false,
+      "alive": true
+    },
+    {
+      "t": 24.85,
+      "amount": 28,
+      "heavy": true,
+      "x": -0.01787372972955615,
+      "z": -51.10220328314087,
+      "source": "warden",
+      "invulnerable": false,
+      "alive": true
+    },
+    {
+      "t": 30.783,
+      "amount": 22,
+      "heavy": false,
+      "x": -0.16291347791148672,
+      "z": -47.918878769853464,
+      "source": "warden",
+      "invulnerable": false,
+      "alive": true
+    },
+    {
+      "t": 34.5,
+      "amount": 28,
+      "heavy": true,
+      "x": -0.24619915041772772,
+      "z": -46.76787233206505,
+      "source": "warden",
+      "invulnerable": false,
+      "alive": true
+    }
+  ],
+  "phases": [
+    "dormant",
+    "court-wake",
+    "penitent-damage",
+    "penitent-combo",
+    "nave-penitents",
+    "boss-intro",
+    "boss-phase1",
+    "boss-phase2",
+    "player-dead",
+    "boss-death",
+    "reset"
+  ],
+  "bounds": {
+    "minX": -9.5,
+    "maxX": 9.5,
+    "minZ": -58,
+    "maxZ": 13.591889595748476
+  },
+  "hpLog": [
+    {
+      "t": 4.17,
+      "hp": 84,
+      "amount": 16,
+      "heavy": false,
+      "source": "penitent-court-west"
+    },
+    {
+      "t": 6.83,
+      "hp": 68,
+      "amount": 16,
+      "heavy": false,
+      "source": "penitent-court-east"
+    },
+    {
+      "t": 7.55,
+      "hp": 54,
+      "amount": 14,
+      "heavy": false,
+      "source": "penitent-court-east"
+    },
+    {
+      "t": 9.8,
+      "hp": 34,
+      "amount": 20,
+      "heavy": true,
+      "source": "penitent-court-east"
+    },
+    {
+      "t": 13.35,
+      "hp": 18,
+      "amount": 16,
+      "heavy": false,
+      "source": "penitent-nave-west"
+    },
+    {
+      "t": 21.7,
+      "hp": 68,
+      "amount": 32,
+      "heavy": true,
+      "source": "warden"
+    },
+    {
+      "t": 23.37,
+      "hp": 44,
+      "amount": 24,
+      "heavy": true,
+      "source": "warden"
+    },
+    {
+      "t": 24.87,
+      "hp": 16,
+      "amount": 28,
+      "heavy": true,
+      "source": "warden"
+    },
+    {
+      "t": 30.8,
+      "hp": 78,
+      "amount": 22,
+      "heavy": false,
+      "source": "warden"
+    },
+    {
+      "t": 34.52,
+      "hp": 50,
+      "amount": 28,
+      "heavy": true,
+      "source": "warden"
+    }
+  ],
+  "bossLog": [
+    {
+      "t": 0.02,
+      "state": "dormant",
+      "phase": 1,
+      "hp": 420
+    },
+    {
+      "t": 16.75,
+      "state": "intro",
+      "phase": 1,
+      "hp": 420
+    },
+    {
+      "t": 20.17,
+      "state": "combat",
+      "phase": 1,
+      "hp": 420
+    },
+    {
+      "t": 20.62,
+      "state": "attack",
+      "phase": 1,
+      "hp": 420
+    },
+    {
+      "t": 25.97,
+      "state": "combat",
+      "phase": 1,
+      "hp": 420
+    },
+    {
+      "t": 26.05,
+      "state": "stagger",
+      "phase": 1,
+      "hp": 354
+    },
+    {
+      "t": 26.9,
+      "state": "combat",
+      "phase": 1,
+      "hp": 354
+    },
+    {
+      "t": 27.15,
+      "state": "phaseShift",
+      "phase": 1,
+      "hp": 201
+    },
+    {
+      "t": 29.27,
+      "state": "combat",
+      "phase": 2,
+      "hp": 201
+    },
+    {
+      "t": 29.43,
+      "state": "attack",
+      "phase": 2,
+      "hp": 201
+    },
+    {
+      "t": 33.72,
+      "state": "combat",
+      "phase": 2,
+      "hp": 201
+    },
+    {
+      "t": 33.87,
+      "state": "attack",
+      "phase": 2,
+      "hp": 201
+    },
+    {
+      "t": 36.45,
+      "state": "combat",
+      "phase": 2,
+      "hp": 201
+    },
+    {
+      "t": 37.03,
+      "state": "attack",
+      "phase": 2,
+      "hp": 201
+    },
+    {
+      "t": 39.1,
+      "state": "combat",
+      "phase": 2,
+      "hp": 21
+    },
+    {
+      "t": 39.48,
+      "state": "dying",
+      "phase": 2,
+      "hp": 0
+    },
+    {
+      "t": 42.83,
+      "state": "dead",
+      "phase": 2,
+      "hp": 0
+    },
+    {
+      "t": 43.28,
+      "state": "dormant",
+      "phase": 1,
+      "hp": 420
+    }
+  ],
+  "dmgSummary": [
+    {
+      "t": 4.15,
+      "src": "penitent-court-west",
+      "amt": 16,
+      "heavy": false
+    },
+    {
+      "t": 6.817,
+      "src": "penitent-court-east",
+      "amt": 16,
+      "heavy": false
+    },
+    {
+      "t": 7.533,
+      "src": "penitent-court-east",
+      "amt": 14,
+      "heavy": false
+    },
+    {
+      "t": 9.783,
+      "src": "penitent-court-east",
+      "amt": 20,
+      "heavy": true
+    },
+    {
+      "t": 13.333,
+      "src": "penitent-nave-west",
+      "amt": 16,
+      "heavy": false
+    },
+    {
+      "t": 21.683,
+      "src": "warden",
+      "amt": 32,
+      "heavy": true
+    },
+    {
+      "t": 23.35,
+      "src": "warden",
+      "amt": 24,
+      "heavy": true
+    },
+    {
+      "t": 24.85,
+      "src": "warden",
+      "amt": 28,
+      "heavy": true
+    },
+    {
+      "t": 30.783,
+      "src": "warden",
+      "amt": 22,
+      "heavy": false
+    },
+    {
+      "t": 34.5,
+      "src": "warden",
+      "amt": 28,
+      "heavy": true
+    }
+  ],
+  "durationRealMs": 117,
+  "finalState": {
+    "t": 45.1,
+    "player": {
+      "x": -6.6,
+      "y": -0.24,
+      "z": 15,
+      "alive": true,
+      "invulnerable": false
+    },
+    "boss": {
+      "id": "warden",
+      "x": 0,
+      "z": -58,
+      "yaw": 0,
+      "hp": 420,
+      "maxHp": 420,
+      "alive": true,
+      "aggro": false,
+      "phase": 1,
+      "state": "dormant",
+      "timer": 0,
+      "attack": null,
+      "rage": 0
+    },
+    "enemies": [
+      {
+        "id": "penitent-court-west",
+        "x": -8.97,
+        "z": 13.59,
+        "y": -0.24,
+        "yaw": 1.03,
+        "hp": 90,
+        "alive": true,
+        "aggro": true,
+        "state": "combat",
+        "attack": null,
+        "dissolve": 0
+      },
+      {
+        "id": "penitent-court-east",
+        "x": 9.5,
+        "z": 10.5,
+        "y": -0.24,
+        "yaw": -0.66,
+        "hp": 90,
+        "alive": true,
+        "aggro": false,
+        "state": "dormant",
+        "attack": null,
+        "dissolve": 0
+      },
+      {
+        "id": "penitent-nave-west",
+        "x": 3.5,
+        "z": -35.5,
+        "y": 1.9,
+        "yaw": 0.12,
+        "hp": 90,
+        "alive": true,
+        "aggro": false,
+        "state": "dormant",
+        "attack": null,
+        "dissolve": 0
+      },
+      {
+        "id": "penitent-nave-east",
+        "x": -4,
+        "z": -45.5,
+        "y": 1.9,
+        "yaw": -0.1,
+        "hp": 90,
+        "alive": true,
+        "aggro": false,
+        "state": "dormant",
+        "attack": null,
+        "dissolve": 0
+      }
+    ],
+    "markers": [
+      {
+        "x": -8.965934976165515,
+        "z": 13.591889595748476,
+        "kind": "enemy",
+        "alive": true,
+        "aggro": true,
+        "isBoss": false,
+        "id": "penitent-court-west"
+      },
+      {
+        "x": 9.5,
+        "z": 10.5,
+        "kind": "enemy",
+        "alive": true,
+        "aggro": false,
+        "isBoss": false,
+        "id": "penitent-court-east"
+      },
+      {
+        "x": 3.5,
+        "z": -35.5,
+        "kind": "enemy",
+        "alive": true,
+        "aggro": false,
+        "isBoss": false,
+        "id": "penitent-nave-west"
+      },
+      {
+        "x": -4,
+        "z": -45.5,
+        "kind": "enemy",
+        "alive": true,
+        "aggro": false,
+        "isBoss": false,
+        "id": "penitent-nave-east"
+      },
+      {
+        "x": 0,
+        "z": -58,
+        "kind": "enemy",
+        "alive": true,
+        "aggro": false,
+        "isBoss": false,
+        "id": "warden"
+      }
+    ],
+    "lock": "penitent-court-west"
+  },
+  "botHpEnd": 50,
+  "healed": 2,
+  "bossAttackMoves": [
+    "slam",
+    "sweep",
+    "lunge",
+    "wave",
+    "sweepBack",
+    "slamFast"
+  ],
+  "damageTotals": {
+    "events": 10,
+    "total": 216,
+    "healed": 2
+  },
+  "simTime": 45.1
+}

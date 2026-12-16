@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" href="data:," />
+  <title>ASHEN VIGIL — Knight dev harness</title>
+  <style>
+    html, body { margin: 0; padding: 0; background: #05080b; overflow: hidden; height: 100%; width: 100%; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #vignette {
+      position: fixed; inset: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse at 50% 44%, rgba(0,0,0,0) 38%, rgba(2,4,7,0.36) 74%, rgba(1,2,4,0.78) 100%),
+        linear-gradient(to bottom, rgba(4,7,10,0.28) 0%, rgba(0,0,0,0) 20%, rgba(0,0,0,0) 74%, rgba(2,4,6,0.5) 100%);
+    }
+    #hud {
+      position: fixed; left: 14px; top: 12px; color: #b9a98a; font: 11px/1.5 'Menlo', monospace;
+      letter-spacing: 0.08em; opacity: 0.7; pointer-events: none; text-shadow: 0 1px 3px #000; display: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="vignette"></div>
+  <div id="hud"></div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+    import { createKnight } from '/src/character/knight.js';
+
+    const W = 1600, H = 900;
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1);
+    renderer.setSize(W, H, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.97;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    const FOG_COLOR = new THREE.Color(0x09131a);
+    scene.fog = new THREE.FogExp2(FOG_COLOR, 0.019);
+
+    const camera = new THREE.PerspectiveCamera(37, W / H, 0.05, 320);
+
+    // ── sky dome: dusk storm + burning eclipse low toward -Z, slightly -X ────
+    const SUN_DIR = new THREE.Vector3(-0.3, 0.2, -0.93).normalize();
+    const FILL_DIR = new THREE.Vector3(0.52, 0.52, 0.68).normalize();
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { uSun: { value: SUN_DIR }, uFill: { value: FILL_DIR }, uTime: { value: 0 } },
+      vertexShader: /* glsl */`
+        varying vec3 vDir;
+        void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+      `,
+      fragmentShader: /* glsl */`
+        varying vec3 vDir;
+        uniform vec3 uSun; uniform vec3 uFill; uniform float uTime;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+        float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = d.y;
+          vec3 zenith = vec3(0.007, 0.018, 0.030);
+          vec3 horizon = vec3(0.024, 0.044, 0.058);
+          vec3 col = mix(horizon, zenith, smoothstep(-0.02, 0.55, h));
+          // warm eclipse glow around sun azimuth
+          vec3 sd = normalize(vec3(uSun.x, 0.0, uSun.z));
+          float az = max(dot(normalize(vec3(d.x, 0.0, d.z)), sd), 0.0);
+          float low = smoothstep(0.32, -0.04, h);
+          col += vec3(0.95, 0.40, 0.12) * pow(az, 90.0) * low * 0.5;
+          col += vec3(0.35, 0.14, 0.05) * pow(az, 18.0) * low * 0.12;
+          // eclipse core halo
+          float sdot = max(dot(d, uSun), 0.0);
+          col += vec3(1.4, 0.60, 0.20) * (pow(sdot, 420.0) * 4.0 + pow(sdot, 28.0) * 0.18 + pow(sdot, 10.0) * 0.05);
+          // cool sky fill
+          float fd = max(dot(d, uFill), 0.0);
+          col += vec3(0.18, 0.27, 0.42) * (pow(fd, 5.0) * 0.30 + pow(fd, 2.0) * 0.08);
+          // storm cloud banks
+          vec2 cuv = d.xz / max(0.16, h + 0.22) * 0.9;
+          float cl = fbm(cuv * 1.4 + vec2(uTime * 0.008, uTime * 0.004));
+          float cl2 = fbm(cuv * 3.1 - vec2(uTime * 0.012, 0.0));
+          float cloudMask = smoothstep(0.06, 0.38, h) * (1.0 - smoothstep(0.55, 0.95, h) * 0.6);
+          col = mix(col, col * 0.42 + vec3(0.035, 0.048, 0.06) * (0.5 + cl2), cloudMask * smoothstep(0.42, 0.72, cl) * 0.75);
+          col += vec3(0.55, 0.26, 0.1) * pow(az, 3.0) * smoothstep(0.45, 0.78, cl) * low * 0.3;
+          // sparse stars
+          vec2 sp = d.xz / max(0.1, abs(d.y) + 0.25) * 160.0;
+          float st = step(0.9975, hash(floor(sp)));
+          col += vec3(0.6, 0.7, 0.85) * st * smoothstep(0.18, 0.5, h) * 0.5;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 48, 32), skyMat);
+    sky.frustumCulled = false;
+    scene.add(sky);
+
+    // ── environment PMREM (same palette as the sky, for PBR metal response) ──
+    function buildEnvironment() {
+      const envScene = new THREE.Scene();
+      const mat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        uniforms: { uSun: { value: SUN_DIR.clone() }, uFill: { value: FILL_DIR.clone() } },
+        vertexShader: /* glsl */`
+          varying vec3 vDir;
+          void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+        `,
+        fragmentShader: /* glsl */`
+          varying vec3 vDir; uniform vec3 uSun; uniform vec3 uFill;
+          void main() {
+            vec3 d = normalize(vDir);
+            float h = d.y;
+            vec3 zenith = vec3(0.020, 0.044, 0.062);
+            vec3 horizon = vec3(0.075, 0.125, 0.15);
+            vec3 ground = vec3(0.020, 0.017, 0.014);
+            vec3 col = mix(horizon, zenith, smoothstep(0.0, 0.55, h));
+            col = mix(ground, col, smoothstep(-0.14, 0.05, h));
+            float sd = max(dot(d, uSun), 0.0);
+            col += vec3(2.0, 0.95, 0.38) * (pow(sd, 220.0) * 18.0 + pow(sd, 14.0) * 0.8 + pow(sd, 3.0) * 0.18);
+            float fd = max(dot(d, uFill), 0.0);
+            col += vec3(0.30, 0.46, 0.70) * (pow(fd, 6.0) * 0.8 + pow(fd, 2.0) * 0.18);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      });
+      const s = new THREE.Mesh(new THREE.SphereGeometry(60, 32, 20), mat);
+      envScene.add(s);
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      pmrem.compileCubemapShader();
+      const rt = pmrem.fromScene(envScene, 0.03, 0.5, 120);
+      pmrem.dispose();
+      mat.dispose(); s.geometry.dispose();
+      return rt.texture;
+    }
+    scene.environment = buildEnvironment();
+    scene.environmentIntensity = 0.68;
+
+    // ── stage textures ──────────────────────────────────────────────────────
+    function hash2(x, y) { const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123; return h - Math.floor(h); }
+    function vnoise(x, y) {
+      const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+      const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+      const a = hash2(ix, iy), b = hash2(ix + 1, iy), c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+    }
+    function fbm(x, y, oct = 4) { let v = 0, a = 0.5, f = 1; for (let i = 0; i < oct; i++) { v += a * vnoise(x * f, y * f); f *= 2; a *= 0.5; } return v; }
+    function makeGroundTextures() {
+      const S = 1024;
+      const c = document.createElement('canvas'); c.width = c.height = S;
+      const ctx = c.getContext('2d');
+      const img = ctx.createImageData(S, S);
+      const roughC = document.createElement('canvas'); roughC.width = roughC.height = S;
+      const rctx = roughC.getContext('2d');
+      const rimg = rctx.createImageData(S, S);
+      const hC = document.createElement('canvas'); hC.width = hC.height = S;
+      const hctx = hC.getContext('2d');
+      const himg = hctx.createImageData(S, S);
+      for (let y = 0; y < S; y++) {
+        for (let x = 0; x < S; x++) {
+          const u = x / S * 4, v = y / S * 4;
+          // irregular flagstones
+          const gx = Math.floor(u * 2.0), gy = Math.floor(v * 2.0);
+          const skew = hash2(gx * 3.1, gy * 7.7) * 0.06;
+          const fu = (u * 2.0 + skew) % 1, fv = (v * 2.0) % 1;
+          const edge = Math.min(Math.min(fu, 1 - fu), Math.min(fv, 1 - fv));
+          const joint = Math.min(1, Math.max(0, (edge - 0.012) / 0.03));
+          const n = fbm(u * 3.2 + 3.1, v * 3.2 + 1.7, 4);
+          const n2 = fbm(u * 11 + 9, v * 11 + 2, 3);
+          const wet = Math.max(0, fbm(u * 1.25 + 11, v * 1.25 + 5, 3) - 0.48) * 2.4;
+          const moss = Math.max(0, fbm(u * 2.1 + 21, v * 2.1 + 7, 3) - 0.56) * 2.4;
+          const p = (y * S + x) * 4;
+          const wetK = Math.min(1, wet * 1.4);
+          const base = (0.105 + 0.085 * n + 0.035 * n2) * (0.22 + 0.78 * joint);
+          // wet darkens & cools the stone
+          let r = base * (0.72 - wetK * 0.3) + moss * 0.035;
+          let g = base * (0.86 - wetK * 0.26) + moss * 0.07;
+          let b = base * (1.04 - wetK * 0.22) + moss * 0.032;
+          img.data[p] = Math.min(255, r * 255);
+          img.data[p + 1] = Math.min(255, g * 255);
+          img.data[p + 2] = Math.min(255, b * 255);
+          img.data[p + 3] = 255;
+          const rough = Math.max(0.07, 0.7 - wetK * 0.62 + n2 * 0.1);
+          const rg = Math.min(255, rough * 255);
+          rimg.data[p] = rg; rimg.data[p + 1] = rg; rimg.data[p + 2] = rg; rimg.data[p + 3] = 255;
+          const hgt = (0.5 + 0.2 * n + 0.1 * n2) * (0.35 + 0.65 * joint) - wetK * 0.08;
+          const hg = Math.max(0, Math.min(255, hgt * 255));
+          himg.data[p] = hg; himg.data[p + 1] = hg; himg.data[p + 2] = hg; himg.data[p + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      rctx.putImageData(rimg, 0, 0);
+      hctx.putImageData(himg, 0, 0);
+      const nC = document.createElement('canvas'); nC.width = nC.height = S;
+      const nctx = nC.getContext('2d');
+      const nd = nctx.createImageData(S, S);
+      const hd = hctx.getImageData(0, 0, S, S).data;
+      for (let y = 0; y < S; y++) {
+        for (let x = 0; x < S; x++) {
+          const g = (xx, yy) => hd[(((yy + S) % S) * S + ((xx + S) % S)) * 4] / 255;
+          const nx = (g(x - 1, y) - g(x + 1, y)) * 4.5, ny = (g(x, y + 1) - g(x, y - 1)) * 4.5;
+          const il = 1 / Math.hypot(nx, ny, 1);
+          const p = (y * S + x) * 4;
+          nd.data[p] = (nx * il * 0.5 + 0.5) * 255;
+          nd.data[p + 1] = (ny * il * 0.5 + 0.5) * 255;
+          nd.data[p + 2] = (il * 0.5 + 0.5) * 255;
+          nd.data[p + 3] = 255;
+        }
+      }
+      nctx.putImageData(nd, 0, 0);
+      const mk = (cv, srgb) => { const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.repeat.set(11, 11); return t; };
+      return { map: mk(c, true), rough: mk(roughC, false), normal: mk(nC, false) };
+    }
+    const gt = makeGroundTextures();
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(200, 200),
+      new THREE.MeshStandardMaterial({
+        map: gt.map, roughnessMap: gt.rough, normalMap: gt.normal, normalScale: new THREE.Vector2(0.85, 0.85),
+        roughness: 1.0, metalness: 0.0, envMapIntensity: 1.0, color: 0xe8eef4,
+      }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // ── engraved stone dais under the knight ────────────────────────────────
+    {
+      const S = 1024;
+      const c = document.createElement('canvas'); c.width = c.height = S;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#0a0e12'; ctx.fillRect(0, 0, S, S);
+      for (let i = 0; i < 3500; i++) {
+        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 500;
+        ctx.fillStyle = `rgba(${18 + Math.random() * 26},${22 + Math.random() * 30},${27 + Math.random() * 32},${0.06 + Math.random() * 0.1})`;
+        ctx.beginPath(); ctx.arc(512 + Math.cos(a) * r, 512 + Math.sin(a) * r, 2 + Math.random() * 16, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.save();
+      ctx.translate(512, 512);
+      for (const [r, w] of [[486, 12], [446, 4], [318, 5], [158, 4], [92, 8]]) {
+        ctx.strokeStyle = 'rgba(168,136,74,0.68)'; ctx.lineWidth = w;
+        ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(168,136,74,0.56)'; ctx.lineCap = 'round';
+      for (let i = 0; i < 32; i++) {
+        const a = (i / 32) * Math.PI * 2;
+        ctx.save(); ctx.rotate(a); ctx.translate(0, -382); ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(-13, -12); ctx.lineTo(0, 14); ctx.lineTo(13, -12);
+        if (i % 3 === 0) { ctx.moveTo(-15, 2); ctx.lineTo(15, 2); }
+        if (i % 4 === 1) { ctx.moveTo(0, -20); ctx.lineTo(0, 24); }
+        ctx.stroke(); ctx.restore();
+      }
+      ctx.strokeStyle = 'rgba(186,152,82,0.7)'; ctx.lineWidth = 6;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.beginPath(); ctx.moveTo(Math.cos(a) * 158, Math.sin(a) * 158); ctx.lineTo(Math.cos(a + 2.4) * 306, Math.sin(a + 2.4) * 306); ctx.stroke();
+      }
+      ctx.globalCompositeOperation = 'destination-out';
+      for (let i = 0; i < 1300; i++) {
+        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 512;
+        ctx.fillStyle = `rgba(0,0,0,${0.25 + Math.random() * 0.55})`;
+        ctx.beginPath(); ctx.ellipse(512 + Math.cos(a) * r, 512 + Math.sin(a) * r, 2 + Math.random() * 18, 2 + Math.random() * 10, Math.random() * 3, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+      const dais = new THREE.Mesh(
+        new THREE.CircleGeometry(2.9, 80),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.38, metalness: 0.3, envMapIntensity: 1.1, transparent: true, opacity: 0.94, polygonOffset: true, polygonOffsetFactor: -2 }),
+      );
+      dais.rotation.x = -Math.PI / 2;
+      dais.position.y = 0.012;
+      dais.receiveShadow = true;
+      scene.add(dais);
+    }
+
+    // ── gothic backdrop: silhouette facade + colonnade + eclipse glow ───────
+    const silhouetteMat = new THREE.MeshBasicMaterial({ color: 0x0b131a, fog: true });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x141a20, roughness: 0.8, metalness: 0.05, envMapIntensity: 0.55 });
+    function makePillar(x, z, h = 10, r = 0.5) {
+      const g = new THREE.Group();
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.86, r, h, 14, 1), stoneMat);
+      shaft.position.y = h / 2; shaft.castShadow = true; shaft.receiveShadow = true; g.add(shaft);
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2 + 0.4;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.2, r * 0.23, h, 8), stoneMat);
+        col.position.set(Math.cos(a) * r * 0.95, h / 2, Math.sin(a) * r * 0.95); col.castShadow = true; g.add(col);
+      }
+      const base = new THREE.Mesh(new THREE.BoxGeometry(r * 2.8, 0.45, r * 2.8), stoneMat);
+      base.position.y = 0.22; base.castShadow = true; base.receiveShadow = true; g.add(base);
+      const base2 = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.22, r * 1.45, 0.32, 14), stoneMat);
+      base2.position.y = 0.6; g.add(base2);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(r * 2.6, 0.4, r * 2.6), stoneMat);
+      cap.position.y = h + 0.18; cap.castShadow = true; g.add(cap);
+      const cap2 = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.3, r * 0.9, 0.46, 14), stoneMat);
+      cap2.position.y = h + 0.58; g.add(cap2);
+      g.position.set(x, 0, z);
+      return g;
+    }
+    function makeArch(x1, x2, z, baseY, archTop) {
+      const g = new THREE.Group();
+      const span = Math.abs(x2 - x1) / 2;
+      const cx = (x1 + x2) / 2;
+      const h = archTop - baseY;
+      const shape = new THREE.Shape();
+      shape.moveTo(-span, 0);
+      shape.quadraticCurveTo(-span * 0.9, h * 0.72, 0, h);
+      shape.quadraticCurveTo(span * 0.9, h * 0.72, span, 0);
+      shape.lineTo(span - 0.45, 0);
+      shape.quadraticCurveTo(span * 0.7, h * 0.62, 0, h - 0.62);
+      shape.quadraticCurveTo(-span * 0.7, h * 0.62, -span + 0.45, 0);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.65, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.06, bevelSegments: 2, curveSegments: 16 });
+      const m = new THREE.Mesh(geo, silhouetteMat);
+      m.castShadow = false;
+      g.add(m);
+      g.position.set(cx, baseY, z);
+      return g;
+    }
+    // colonnade flanking the court, receding toward the eclipse (-Z)
+    const pillars = [
+      [-6.6, -10.5, 8.2, 0.42], [6.8, -11.5, 8.2, 0.42],
+      [-11.6, -17.0, 10.0, 0.52], [12.0, -18.0, 10.0, 0.52],
+      [-17.2, -24.5, 12.0, 0.64], [17.8, -25.5, 12.0, 0.64],
+    ];
+    for (const p of pillars) scene.add(makePillar(...p));
+
+    // distant cathedral silhouette on the horizon
+    {
+      const g = new THREE.Group();
+      const add = (geo, x, y, z) => { const m = new THREE.Mesh(geo, silhouetteMat); m.position.set(x, y, z); g.add(m); return m; };
+      add(new THREE.BoxGeometry(10, 13, 1.6), 0, 6.5, 0);                 // nave front
+      add(new THREE.BoxGeometry(4.6, 19, 4.6), -9.6, 9.5, 0);            // left tower
+      add(new THREE.BoxGeometry(4.6, 22, 4.6), 9.6, 11, 0);              // right tower
+      add(new THREE.ConeGeometry(3.0, 9.5, 4, 1), -9.6, 23.7, 0);        // left spire
+      add(new THREE.ConeGeometry(3.1, 12.5, 4, 1), 9.6, 28.2, 0);        // right spire
+      const gable = new THREE.Shape();
+      gable.moveTo(-5, 0); gable.lineTo(0, 8.4); gable.lineTo(5, 0); gable.closePath();
+      const gm = new THREE.Mesh(new THREE.ExtrudeGeometry(gable, { depth: 1.8, bevelEnabled: false }), silhouetteMat);
+      gm.position.set(0, 12.8, -0.9); g.add(gm);
+      add(new THREE.BoxGeometry(0.9, 4.2, 0.9), -9.6, 30.2, 0);
+      add(new THREE.BoxGeometry(0.35, 2.4, 0.35), 9.6, 35.4, 0);
+      add(new THREE.BoxGeometry(1.6, 0.35, 0.35), 9.6, 35.0, 0);
+      // portal recess
+      const portal = new THREE.Shape();
+      portal.moveTo(-1.8, 0); portal.lineTo(-1.8, 4.0); portal.quadraticCurveTo(0, 6.4, 1.8, 4.0); portal.lineTo(1.8, 0); portal.closePath();
+      const pm = new THREE.Mesh(new THREE.ShapeGeometry(portal), new THREE.MeshBasicMaterial({ color: 0x090604, fog: true }));
+      pm.position.set(0, 0.4, 0.86); g.add(pm);
+      const winMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.25, 0.48, 0.15), toneMapped: false, fog: false });
+      const winMat2 = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 0.22, 0.065), toneMapped: false, fog: false });
+      // rose window
+      const rose = new THREE.Mesh(new THREE.CircleGeometry(1.85, 28), winMat);
+      rose.position.set(0, 8.2, 0.84); g.add(rose);
+      const roseRing = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.28, 6, 28), silhouetteMat);
+      roseRing.position.set(0, 8.2, 0.92); g.add(roseRing);
+      for (const [wx, wy, ww, wh, mat] of [[-3.5, 4.6, 0.7, 2.6, winMat2], [3.5, 4.6, 0.7, 2.6, winMat2], [-9.6, 11.5, 0.7, 3.2, winMat2], [9.6, 13.5, 0.7, 3.6, winMat], [9.6, 18.5, 0.55, 2.2, winMat2], [-9.6, 16.8, 0.55, 2.2, winMat2]]) {
+        const w = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), mat);
+        w.position.set(wx, wy, 2.34); g.add(w);
+      }
+      for (const sx of [-1, 1]) for (const bx of [6.4, 12.6]) {
+        add(new THREE.BoxGeometry(1.0, 12, 1.6), sx * bx, 6, 1.5);
+      }
+      g.position.set(-13.0, 0, -55);
+      scene.add(g);
+    }
+    // eclipse sun disc burning low behind the cathedral, peeking between nave & left tower
+    {
+      const SX = -20.5, SY = 6.4, SZ = -67;
+      const sun = new THREE.Mesh(new THREE.CircleGeometry(2.3, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 0.75, 0.24), toneMapped: false, fog: false }));
+      sun.position.set(SX, SY, SZ);
+      scene.add(sun);
+      const halo = new THREE.Mesh(new THREE.CircleGeometry(6.2, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.48, 0.18, 0.05), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
+      halo.position.set(SX, SY, SZ - 0.2);
+      scene.add(halo);
+      const halo2 = new THREE.Mesh(new THREE.CircleGeometry(11.5, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.10, 0.04, 0.014), transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
+      halo2.position.set(SX, SY, SZ - 0.4);
+      scene.add(halo2);
+    }
+    // rubble & broken blocks out in the court
+    const rand = (() => { let a = 77; return () => { a = (a * 16807) % 2147483647; return a / 2147483647; }; })();
+    for (let i = 0; i < 20; i++) {
+      const a = rand() * Math.PI * 2, r = 5.0 + rand() * 9;
+      const s = 0.22 + rand() * 0.55;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(s * (0.8 + rand()), s * (0.5 + rand() * 0.8), s * (0.7 + rand())), stoneMat);
+      b.position.set(Math.cos(a) * r, s * 0.28, Math.sin(a) * r - 4.5);
+      b.rotation.set(rand() * 0.5, rand() * 3, rand() * 0.5);
+      b.castShadow = true; b.receiveShadow = true;
+      scene.add(b);
+    }
+    // drifting embers
+    {
+      const N = 180;
+      const pos = new Float32Array(N * 3);
+      const seed = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        pos[i * 3] = (rand() - 0.5) * 26;
+        pos[i * 3 + 1] = 0.08 + rand() * 7;
+        pos[i * 3 + 2] = (rand() - 0.5) * 30 - 4;
+        seed[i] = rand() * 100;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+      const m = new THREE.PointsMaterial({ color: new THREE.Color(2.4, 1.05, 0.36), size: 0.045, sizeAttenuation: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false });
+      const pts = new THREE.Points(g, m);
+      pts.name = 'embers';
+      scene.add(pts);
+      scene.userData.embers = pts;
+    }
+
+    // ── lighting (mirrors src/engine/lighting.js) ───────────────────────────
+    const keyTarget = new THREE.Object3D(); keyTarget.position.set(0, 1.05, 0); scene.add(keyTarget);
+    const key = new THREE.DirectionalLight(0xffc890, 2.7);
+    key.position.copy(keyTarget.position).addScaledVector(SUN_DIR, 14);
+    key.target = keyTarget;
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.near = 2; key.shadow.camera.far = 32;
+    key.shadow.camera.left = -3.4; key.shadow.camera.right = 3.4; key.shadow.camera.top = 3.4; key.shadow.camera.bottom = -2.2;
+    key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; key.shadow.radius = 2.0; key.shadow.blurSamples = 10;
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0x9fb9e6, 1.6);
+    fill.position.copy(keyTarget.position).addScaledVector(FILL_DIR, 16);
+    fill.target = keyTarget;
+    scene.add(fill);
+    const bounce = new THREE.DirectionalLight(0xffc48a, 0.2);
+    bounce.position.set(3, 5, 14); bounce.target.position.set(0, 1.2, -4); scene.add(bounce); scene.add(bounce.target);
+    scene.add(new THREE.HemisphereLight(0x5b7696, 0x241d17, 0.68));
+
+    // ── post ────────────────────────────────────────────────────────────────
+    const composer = new EffectComposer(renderer);
+    composer.setSize(W, H);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), 0.38, 0.66, 0.87);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+
+    // ── knight ──────────────────────────────────────────────────────────────
+    const events = [];
+    let clock = 0;
+    const onEvent = (type, data) => { events.push({ type, t: +clock.toFixed(3), data }); if (events.length > 200) events.shift(); };
+    let motion = { speed: 0, sprinting: false, inWater: false };
+    let autoMove = false;
+    const knight = createKnight({
+      envIntensity: 1.0,
+      onFootstep: (e) => onEvent('step', e),
+      onAttackSwing: (e) => onEvent('swing', e),
+      onAttackHit: (e) => onEvent('hit', { index: e.index, origin: e.origin.toArray().map((v) => +v.toFixed(3)), forward: e.forward.toArray().map((v) => +v.toFixed(3)) }),
+      onDodge: () => onEvent('dodge', {}),
+      onHurt: () => onEvent('hurt', {}),
+      onDeath: () => onEvent('death', {}),
+    });
+    knight.group.rotation.y = Math.PI; // face -Z (toward the cathedral, as in-game)
+    knight.group.position.set(0, 0, 1.5);
+    scene.add(knight.group);
+
+    // ── cameras (relative to knight world position) ─────────────────────────
+    const CAMS = {
+      back: { pos: [1.45, 1.74, 4.15], target: [0.02, 1.02, 0.0], fov: 36 },
+      backWide: { pos: [2.2, 1.9, 5.4], target: [0.0, 1.0, 0.0], fov: 37 },
+      front: { pos: [1.65, 1.62, -4.05], target: [0.0, 1.02, 0.0], fov: 36 },
+      frontWide: { pos: [-1.2, 1.8, -4.9], target: [0, 1.0, 0], fov: 37 },
+      closeup: { pos: [0.58, 1.68, -1.55], target: [0.0, 1.56, 0.02], fov: 33 },
+      closeupBack: { pos: [0.82, 1.62, 1.78], target: [0.0, 1.34, 0.0], fov: 36 },
+      cape: { pos: [1.2, 1.28, 2.5], target: [0.0, 1.0, 0.0], fov: 39 },
+      side: { pos: [4.0, 1.42, 0.7], target: [0, 0.98, 0.0], fov: 36 },
+      attack: { pos: [1.95, 1.78, 4.0], target: [0.1, 1.02, 0.35], fov: 39 },
+      attackSide: { pos: [3.45, 1.68, 1.9], target: [0.2, 1.0, 0.5], fov: 39 },
+      attackFront: { pos: [1.35, 1.72, -4.3], target: [0.12, 1.02, 0.35], fov: 40 },
+      dodge: { pos: [2.95, 1.28, 2.8], target: [0.0, 0.7, 0.25], fov: 40 },
+      death: { pos: [2.0, 1.28, 3.1], target: [0.0, 0.68, 0.35], fov: 38 },
+      run: { pos: [2.25, 1.66, 3.75], target: [0.0, 1.0, 0.1], fov: 39 },
+      runSide: { pos: [3.75, 1.36, 1.45], target: [0.0, 0.98, 0.1], fov: 38 },
+      mainCam: { pos: [1.7, 2.45, 5.4], target: [0.0, 1.22, -0.6], fov: 46 },
+      mainCamRun: { pos: [1.7, 2.55, 5.1], target: [0.0, 1.22, -0.8], fov: 46 },
+    };
+    let camName = 'back';
+    function setCamera(name) {
+      camName = name;
+      const c = CAMS[name] || CAMS.back;
+      camera.fov = c.fov || 37;
+      camera.updateProjectionMatrix();
+      applyCamera();
+    }
+    const _camPos = new THREE.Vector3();
+    const _camTgt = new THREE.Vector3();
+    function applyCamera() {
+      const c = CAMS[camName] || CAMS.back;
+      const p = knight.group.position;
+      _camPos.set(c.pos[0] + p.x, c.pos[1], c.pos[2] + p.z);
+      _camTgt.set(c.target[0] + p.x, c.target[1], c.target[2] + p.z);
+      camera.position.copy(_camPos);
+      camera.lookAt(_camTgt);
+    }
+    setCamera('back');
+
+    // ── dev API ─────────────────────────────────────────────────────────────
+    function stepSim(dt, steps = 1) {
+      for (let i = 0; i < steps; i++) {
+        if (autoMove && motion.speed > 0.05) {
+          // move along facing: model +Z → world -Z when yaw = π
+          knight.group.position.x += Math.sin(knight.group.rotation.y) * motion.speed * dt;
+          knight.group.position.z += Math.cos(knight.group.rotation.y) * motion.speed * dt;
+        }
+        clock += dt;
+        knight.update(dt, clock, motion);
+      }
+      applyCamera();
+    }
+    function render() {
+      skyMat.uniforms.uTime.value = clock;
+      composer.render(0.016);
+    }
+    function resetAll() {
+      events.length = 0;
+      clock = 0;
+      motion = { speed: 0, sprinting: false, inWater: false };
+      autoMove = false;
+      knight.group.position.set(0, 0, 1.5);
+      knight.group.rotation.y = Math.PI;
+      if (knight.getState().dead) knight.revive();
+      knight.resetCape();
+      for (let i = 0; i < 90; i++) {
+        clock += 1 / 60;
+        knight.update(1 / 60, clock, motion);
+      }
+      clock = 0;
+      events.length = 0;
+      applyCamera();
+    }
+    const DEV = {
+      knight, scene, camera, renderer, composer, events,
+      CAMS, setCamera, stepSim, render, resetAll,
+      setMotion(m, auto = false) { motion = { speed: 0, sprinting: false, inWater: false, ...m }; autoMove = auto; },
+      setAuto(v) { autoMove = v; },
+      attack() { return knight.attack(); },
+      dodge() { return knight.dodge(); },
+      hurt() { return knight.hurt(); },
+      die() { return knight.die(); },
+      revive() { return knight.revive(); },
+      state() { return knight.getState(); },
+      setPos(x, z, yaw = Math.PI) { knight.group.position.set(x, 0, z); knight.group.rotation.y = yaw; knight.resetCape(); },
+      look(x, y, z, tx, ty, tz, fov = 37) {
+        camera.position.set(x, y, z); camera.fov = fov; camera.updateProjectionMatrix(); camera.lookAt(tx, ty, tz);
+      },
+      renderNow() { applyCamera(); render(); },
+      metrics() {
+        let meshes = 0, tris = 0, mainCalls = 0, shadowCasters = 0, clothTris = 0;
+        knight.group.traverse((o) => {
+          if (!o.isMesh) return;
+          meshes++;
+          const g = o.geometry;
+          const t = (g.index ? g.index.count : g.attributes.position.count) / 3;
+          tris += t;
+          if (o.name === 'knight:cape' || o.name === 'knight:tabard') clothTris += t;
+          if (Array.isArray(o.material)) mainCalls += (g.groups && g.groups.length) || 1;
+          else mainCalls += 1;
+          if (o.castShadow) shadowCasters++;
+        });
+        return {
+          meshes, tris: Math.round(tris), mainPassDrawCalls: mainCalls, shadowCasters,
+          clothTris: Math.round(clothTris), modelTris: knight.model.tris,
+          modelBuckets: knight.model.drawCalls + 1,
+          capeParticles: knight.cape.particles, capeConstraints: knight.cape.constraints,
+          capeTris: knight.cape.tris, tabardTris: knight.tabard.tris,
+        };
+      },
+      stats() {
+        let tris = 0, meshes = 0;
+        knight.group.traverse((o) => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
+        return {
+          knightMeshes: meshes,
+          knightTris: Math.round(tris),
+          renderCalls: renderer.info.render.calls,
+          renderTris: renderer.info.render.triangles,
+          cape: knight.cape.getStats(),
+          tabard: knight.tabard.getStats(),
+          state: knight.getState(),
+        };
+      },
+      bucketStats() { return window.__DEV.knight.model.bucketStats; },
+      capeReport() { return { cape: { ...knight.cape.getStats() }, tabard: { ...knight.tabard.getStats() } }; },
+      bench(frames = 240, dt = 1 / 60) {
+        const t0 = performance.now();
+        for (let i = 0; i < frames; i++) stepSim(dt, 1);
+        const t1 = performance.now();
+        render();
+        return { avgUpdateMs: +((t1 - t0) / frames).toFixed(3), calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
+      },
+      stability(seconds, dt, spikes = false, action = null) {
+        let maxStretch = 0, minY = 1e9, resets = 0, nan = false;
+        let t = 0;
+        const steps = Math.round(seconds / dt);
+        for (let i = 0; i < steps; i++) {
+          let d = dt;
+          if (spikes && i % 37 === 0) d = 0.28;
+          clock += d; t += d;
+          if (action === 'attack' && i % 70 === 10) knight.attack();
+          if (action === 'dodge' && i % 90 === 20) knight.dodge();
+          knight.update(d, clock, motion);
+          const c = knight.cape.getStats(), tb = knight.tabard.getStats();
+          maxStretch = Math.max(maxStretch, c.maxStretch || 0, tb.maxStretch || 0);
+          minY = Math.min(minY, c.minY, tb.minY);
+          resets = Math.max(resets, c.resets, tb.resets);
+          if (c.nan || tb.nan || !Number.isFinite(c.maxStretch) || !Number.isFinite(tb.maxStretch)) nan = true;
+        }
+        return { seconds, dt: +dt.toFixed(4), steps, maxStretch: +maxStretch.toFixed(3), minY: +minY.toFixed(3), resets, nan };
+      },
+    };
+    window.__DEV = DEV;
+    window.__EVENTS = events;
+
+    resetAll();
+    render();
+    window.__READY = true;
+
+    const params = new URLSearchParams(location.search);
+    const hud = document.getElementById('hud');
+    if (params.has('live')) {
+      hud.style.display = 'block';
+      let last = performance.now();
+      let tAcc = 0;
+      const loop = () => {
+        const now = performance.now();
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        tAcc += dt;
+        stepSim(dt, 1);
+        render();
+        hud.textContent = `t=${tAcc.toFixed(1)}s  speed=${motion.speed.toFixed(1)}  ${JSON.stringify(knight.getState())}`;
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>
